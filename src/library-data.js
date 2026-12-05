@@ -17,7 +17,7 @@ window.SF_DATA = {
   // Shared database for librarians (Firebase Realtime Database + Email/Password sign-in).
   // Neither value is secret: database.rules.json decides who may read and write.
   // Leave both empty to keep every change on the device it was made on.
-  firebase: { databaseURL: '', apiKey: '' },
+  firebase: { databaseURL: 'https://shelffinder-colgate-default-rtdb.firebaseio.com', apiKey: 'AIzaSyDZXhNhEBF_1EIyA7Da6ULrszTWXApfqdk' },
 
   liveCatalogUrl: 'https://script.google.com/macros/s/AKfycbxSTzyb6mNUGsgtwYbaozWuZAjIxZssW_-qDjBeVV6n79pQB3YyHHkDMyeiLU-tyLHhsQ/exec',
   // "Open in catalog" links (Colgate Primo VE). {mms} = the record's MMS ID, {q} = search text.
