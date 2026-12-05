@@ -1616,7 +1616,8 @@ const Staff = {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       const m = (j.error && j.error.message) || '';
-      throw new Error(/TOO_MANY/.test(m) ? 'Too many tries. Wait a few minutes and try again.' : /DISABLED/.test(m) ? 'This account has been turned off.' : /INVALID|EMAIL_NOT_FOUND|PASSWORD|MISSING/.test(m) ? 'Wrong email or password.' : 'Couldn’t sign in right now.');
+      const code = String(m).split(/[ :]/)[0].replace(/[^A-Z_]/g, '').slice(0, 40);
+      throw new Error(/TOO_MANY/.test(m) ? 'Too many tries. Wait a few minutes and try again.' : /USER_DISABLED/.test(m) ? 'This account has been turned off.' : /^(INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND)/.test(m) ? 'Wrong email or password.' : `Couldn’t sign in right now${code ? ' (' + code + ')' : ''}.`);
     }
     return j;
   },
