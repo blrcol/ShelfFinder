@@ -725,6 +725,7 @@ h2[tabindex="-1"]:focus,main:focus{outline:none}
       <form id="staffForm" class="hidden" autocomplete="on">
         <div class="field"><label for="staffEmail">Librarian email</label><input id="staffEmail" type="email" autocomplete="username" required></div>
         <div class="field"><label for="staffPass">Password</label><input id="staffPass" type="password" autocomplete="current-password" required></div>
+        <label class="check small" style="margin-top:6px"><input type="checkbox" id="staffShow"> Show password</label>
         <div class="row" style="margin-top:10px"><button class="btn" type="submit" id="staffSignIn">Sign in</button><button class="btn ghost" type="button" id="staffForgot">Forgot password?</button></div>
       </form>
       <div id="staffSignedIn" class="row hidden"><button class="btn sec" type="button" id="staffSignOut">Sign out</button></div>
@@ -2068,7 +2069,7 @@ $('staffForm').addEventListener('submit', async (e) => {
   const email = $('staffEmail').value.trim(), pass = $('staffPass').value;
   $('staffSignIn').disabled = true; $('fbStatus').textContent = 'Signing in…';
   try {
-    await Staff.signIn(email, pass); $('staffPass').value = '';
+    await Staff.signIn(email, pass); $('staffPass').value = ''; $('staffPass').type = 'password'; $('staffShow').checked = false;
     if (Staff.isStaff) { Sync.connect(); toast('Signed in. Your changes now save for everyone.'); } else renderStaff();
   } catch (err) { $('fbStatus').textContent = err.message; }
   finally { $('staffSignIn').disabled = false; }
@@ -2079,6 +2080,7 @@ $('staffForgot').addEventListener('click', async () => {
   try { await Staff.resetPassword(email); } catch (err) { /* same answer either way, so it doesn't reveal which emails have accounts */ }
   $('fbStatus').textContent = `If ${email} has a librarian account, a reset link is on its way.`;
 });
+$('staffShow').addEventListener('change', (e) => { $('staffPass').type = e.target.checked ? 'text' : 'password'; });
 $('staffSignOut').addEventListener('click', () => { Staff.signOut(); toast('Signed out'); });
 $('catUrl').addEventListener('change', (e) => { S.settings.catalogUrl = e.target.value.trim(); renderAll(); });
 $('mpp').addEventListener('change', (e) => { const v = parseFloat(e.target.value); if (v > 0) { S.settings.mpp = v; G = C.buildGraph(D, v); computeRoute(true); } });
