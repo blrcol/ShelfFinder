@@ -302,7 +302,7 @@ label.f{display:block;font-size:13px;color:var(--ink);margin:12px 0 4px}
 .hud{position:absolute;left:10px;right:10px;display:flex;justify-content:space-between;gap:8px;z-index:5;pointer-events:none}
 .hud.top{top:10px}.hud.bottom{bottom:10px}
 .chip{pointer-events:auto;padding:4px 10px;border-radius:3px;border:1px solid rgba(0,0,0,.7);background:linear-gradient(180deg,rgba(80,80,90,.75),rgba(10,10,14,.85));box-shadow:inset 0 1px 0 rgba(255,255,255,.25);color:#fff;font-size:13px}
-.guide{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:8px;color:#fff;text-align:center;padding:60px 18px 76px;z-index:3}
+.guide{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:8px;color:#fff;text-align:center;padding:60px 18px 96px;z-index:3}
 .guide .instr,.guide .dist{padding:5px 12px;border-radius:4px;background:rgba(0,0,0,.65)}
 .guide .instr{font-size:22px;font-weight:300}
 .guide .dist{font-size:14px;max-width:560px}
@@ -317,6 +317,12 @@ label.f{display:block;font-size:13px;color:var(--ink);margin:12px 0 4px}
 .bigic{width:80px;height:80px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:1px solid #000;background:radial-gradient(circle at 50% 118%,#f6a1aa 0%,#a31d2a 52%,#5c0a12 100%);box-shadow:0 0 18px rgba(255,150,160,.6),inset 0 1px 0 rgba(255,255,255,.7)}
 .bigic .i{width:40px;height:40px;stroke:#fff;stroke-width:2}
 #arNote{color:var(--muted)}
+.livebar{position:absolute;left:10px;right:10px;bottom:58px;z-index:5;display:flex;align-items:center;gap:10px;color:#fff;font-size:15px;pointer-events:none}
+.livebar .track{flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.25);overflow:hidden;border:1px solid rgba(0,0,0,.6)}
+.livebar .track>div{height:100%;width:0;background:linear-gradient(90deg,#ffd54a,#f0a020);transition:width .3s}
+.livebar span{padding:2px 8px;border-radius:3px;background:rgba(0,0,0,.7);white-space:nowrap}
+.arwarn{position:absolute;left:10px;right:calc(min(28%, 160px) + 24px);top:48px;z-index:6;padding:8px 14px;border-radius:4px;background:#b3001e;color:#fff;font-weight:600;text-align:center;box-shadow:0 4px 14px #0008}
+.livebar[hidden],.arwarn[hidden]{display:none}
 .facebar{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 .facebar .lbl{font-size:13px;color:var(--muted);margin-right:8px}
 .face{position:absolute;left:4%;right:4%;top:17%;bottom:5%;display:grid;gap:0;z-index:3}
@@ -614,8 +620,9 @@ h2[tabindex="-1"]:focus,main:focus{outline:none}
   <div class="phead">
     <div class="eyebrow">AR guide</div>
     <h2 id="arTitle">AR guide</h2>
-    <p>Hold your phone up and follow the arrow. Scan the marker on any stair landing to re-route from there.</p>
+    <p>Tap Start guide, hold your phone up and walk. It counts your steps, moves to the next direction on its own and tells you when to turn. Scan the code on any stair landing to get back on track.</p>
     <div class="acts">
+      <button class="btn" id="arStart">Start guide</button>
       <button class="hbtn" id="camBtn"><svg class="i" aria-hidden="true"><use href="#i-cam"/></svg>Camera</button>
       <button class="hbtn" id="compassBtn"><svg class="i" aria-hidden="true"><use href="#i-compass"/></svg>Compass</button>
       <button class="hbtn" id="voiceBtn"><svg class="i" aria-hidden="true"><use href="#i-vol"/></svg>Voice</button>
@@ -628,6 +635,8 @@ h2[tabindex="-1"]:focus,main:focus{outline:none}
       <video id="arVideo" playsinline muted class="hidden"></video>
       <svg class="floorpath" viewBox="0 0 100 50" preserveAspectRatio="none" id="floorPath" aria-hidden="true"></svg>
       <div class="hud top"><span class="chip" id="arFloor"></span><span class="chip" id="arProg"></span></div>
+      <div class="arwarn" id="arWarn" role="alert" hidden></div>
+      <div class="livebar" id="arLive" hidden><div class="track"><div id="arLiveBar"></div></div><span id="arLiveTxt"></span></div>
       <div class="guide" id="guide" aria-live="polite"></div>
       <div class="inset"><svg id="inset" aria-hidden="true"></svg></div>
       <div class="hud bottom" style="pointer-events:auto">
@@ -1519,7 +1528,45 @@ window.SF_DATA = {
     return { best: best.it, place: best.place, onShelf: items.filter((i) => i.status === 'shelf').length, total: items.length };
   }
 
-  const api = { cleanCall, catalogPlace, statusFromAvailability, summarizeCopies, placesOf, nearest, encodeList, decodeList, parseCall, compareCall, lookup, buildGraph, dijkstra, route, buildSteps, bearing, compassWord, findMisshelved,
+  // ---------- Walking guide: step counting and compass ----------
+  // Smallest signed difference a - b in degrees, in (-180, 180].
+  const angleDiff = (a, b) => { const d = ((a - b) % 360 + 540) % 360 - 180; return d === -180 ? 180 : d; };
+
+  // Step detector for phone accelerometer samples (m/s², including gravity). A step is one
+  // swing of the acceleration magnitude above and back below its running average, so it
+  // works however the phone is held. Returns feed(x, y, z, tMs) -> true on each step.
+  function makeStepDetector(opts) {
+    const o = Object.assign({ up: 0.8, down: 0.4, minGap: 300, fastA: 0.3, slowA: 0.02 }, opts);
+    let fast = null, slow = null, armed = false, last = -Infinity;
+    return function feed(x, y, z, t) {
+      const m = Math.sqrt(x * x + y * y + z * z);
+      if (!Number.isFinite(m)) return false;
+      if (fast === null) { fast = slow = m; return false; }
+      fast += o.fastA * (m - fast); slow += o.slowA * (m - slow);
+      if (!armed && fast > slow + o.up) armed = true;
+      else if (armed && fast < slow - o.down) {
+        armed = false;
+        if (t - last >= o.minGap) { last = t; return true; }
+      }
+      return false;
+    };
+  }
+
+  // Compass smoothing on the circle (so 359° and 1° average to 0°, not 180°).
+  // feed(deg) -> { heading, steadiness }; steadiness 0..1 drops when readings jump around
+  // (steel shelving, a phone that needs calibrating).
+  function makeHeadingFilter(alpha) {
+    const a = alpha || 0.2, b = 0.05;
+    let x = null, y = null, sx = 0, sy = 0;
+    return function feed(deg) {
+      const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+      if (x === null) { x = c; y = s; sx = c; sy = s; }
+      else { x += a * (c - x); y += a * (s - y); sx += b * (c - sx); sy += b * (s - sy); }
+      return { heading: (Math.atan2(y, x) * 180 / Math.PI + 360) % 360, steadiness: Math.min(1, Math.hypot(sx, sy)) };
+    };
+  }
+
+  const api = { angleDiff, makeStepDetector, makeHeadingFilter, cleanCall, catalogPlace, statusFromAvailability, summarizeCopies, placesOf, nearest, encodeList, decodeList, parseCall, compareCall, lookup, buildGraph, dijkstra, route, buildSteps, bearing, compassWord, findMisshelved,
     planTrip, normCall, extractCalls, extractCallsFromLines, outOfOrder, parseCSV, catalogFromCSV, applyFbEvent };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SFCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
@@ -1543,6 +1590,7 @@ const S = {
   route: null, steps: [], arStep: 0,
   settings: { mpp: 0.1, north: 0, catalogUrl: D.catalogSearchUrl || '', catalogRecordUrl: D.catalogRecordUrl || '', liveUrl: D.liveCatalogUrl || '' },
   heading: null, cam: false, stream: null, voice: false, spoken: null,
+  walked: 0, steadiness: 1, compassAcc: null, wrongSince: 0, wrongWarned: null, cued: null, motion: false, sensorsOn: false,
   shelfBookId: null, shelfFace: null, facingRange: null,
   searches: {}, heatFloor: 'L2'
 };
@@ -2160,6 +2208,7 @@ function computeRoute(keepStep) {
   S.route = null; S.steps = []; S.stops = []; S.trip = null;
   if (S.mode === 'trip') computeTrip(); else computeSingle();
   S.arStep = Math.min(keep, Math.max(0, S.steps.length - 1));
+  if (!keepStep) { S.walked = 0; S.cued = null; }
   if (S.route && !keepStep) S.mapFloor = G[S.start].floor;
   renderAll();
 }
@@ -2262,7 +2311,7 @@ $('destCard').addEventListener('click', (e) => {
 });
 $('startSel').addEventListener('change', (e) => { S.start = e.target.value; computeRoute(); });
 $('floorTabs').addEventListener('click', (e) => { if (e.target.dataset.f) { S.mapFloor = e.target.dataset.f; renderNav(); } });
-$('steps').addEventListener('click', (e) => { const li = e.target.closest('li[data-i]'); if (!li) return; S.arStep = +li.dataset.i; S.mapFloor = S.steps[S.arStep].floor; renderNav(); });
+$('steps').addEventListener('click', (e) => { const li = e.target.closest('li[data-i]'); if (!li) return; S.arStep = +li.dataset.i; S.walked = 0; S.cued = null; S.mapFloor = S.steps[S.arStep].floor; renderNav(); });
 $('goAR').addEventListener('click', () => setTab('ar'));
 $('scanStart').addEventListener('click', () => openScanner('Scan a ShelfFinder marker', 'node', (m) => { S.start = m.id; computeRoute(); toast('Starting from ' + m.name); }));
 
@@ -2313,7 +2362,7 @@ function renderAR() {
   if (!S.route || !S.steps.length) {
     g.innerHTML = `<div class="bigic">${ic('compass')}</div><div class="instr">Pick a book first</div><div class="dist">Find a book, or plan a Cart trip, then come back here.</div>`;
     $('arFloor').textContent = '—'; $('arProg').textContent = ''; $('inset').innerHTML = ''; $('floorPath').innerHTML = '';
-    $('arPrev').disabled = $('arNext').disabled = true; return;
+    $('arPrev').disabled = $('arNext').disabled = true; $('arLive').hidden = true; $('arWarn').hidden = true; return;
   }
   S.arStep = Math.max(0, Math.min(S.arStep, S.steps.length - 1));
   const s = S.steps[S.arStep];
@@ -2325,7 +2374,7 @@ function renderAR() {
   let rot = 0, top = ARROW, extra = '';
   if (s.type === 'walk') {
     rot = S.heading != null ? s.bearing + S.settings.north - S.heading : s.turn;
-    extra = `<div class="dist">~${s.dist} m · about ${Math.max(1, Math.round(s.dist / 0.75))} steps${S.heading == null ? ' · relative to the way you’re walking' : ' · live compass'}</div>`;
+    extra = `<div class="dist">~${s.dist} m · about ${Math.max(1, Math.round(s.dist / STEP_M))} steps${S.heading == null ? ' · relative to the way you’re walking' : ' · live compass'}</div>`;
   } else if (s.type === 'floor') {
     top = `<div class="bigic">${ic(s.up ? 'aup' : 'adown')}</div>`;
     extra = `<div class="dist">${esc(s.sub)} Scan the landing marker when you arrive.</div>`;
@@ -2343,17 +2392,18 @@ function renderAR() {
   const pad = 70, mx = Math.min(...xs) - pad, my = Math.min(...ys) - pad;
   const vw = Math.max(Math.max(...xs) - mx + pad, 180), vh = Math.max(Math.max(...ys) - my + pad, 180), side = Math.max(vw, vh);
   drawMap($('inset'), s.floor, mapOpts({ dim: true, highlight: s.pts, you: pts[0], viewBox: `${mx - (side - vw) / 2} ${my - (side - vh) / 2} ${side} ${side}` }));
-  $('arNote').textContent = S.cam ? '' : 'Tip: on your phone, turn on Camera, Compass and Voice. Open the app over HTTPS (e.g. GitHub Pages) so the browser allows them.';
+  $('arNote').textContent = S.cam ? '' : 'Tip: on your phone, tap Start guide. The camera, compass and step counting need the live https site so the browser allows them.';
   const key = S.arStep + '|' + s.text;
   if (S.voice && S.tab === 'ar' && S.spoken !== key) { S.spoken = key; speak(stepSpeech(s)); }
+  updateLive(); checkHeading();
 }
 $('guide').addEventListener('click', (e) => {
   const sh = e.target.closest('[data-shelf]'); if (sh) { S.shelfBookId = +sh.dataset.shelf; S.shelfFace = null; S.facingRange = null; setTab('shelf'); return; }
   const n = e.target.closest('[data-nothere]'); if (n) reportNotHere(+n.dataset.nothere);
 });
-$('arPrev').addEventListener('click', () => { S.arStep--; renderAR(); });
+$('arPrev').addEventListener('click', () => goStep(S.arStep - 1));
 $('arNext').addEventListener('click', () => {
-  if (S.arStep < S.steps.length - 1) { S.arStep++; renderAR(); return; }
+  if (S.arStep < S.steps.length - 1) { goStep(S.arStep + 1); return; }
   toast(S.mode === 'trip' ? 'Trip complete — enjoy your books!' : 'You’ve arrived — check the call-number signs.');
   if (S.voice) speak('You have arrived.');
 });
@@ -2365,6 +2415,109 @@ $('voiceBtn').addEventListener('click', () => {
   if (!('speechSynthesis' in window)) { toast('Voice not supported in this browser'); return; }
   S.voice = !S.voice; S.spoken = null; $('voiceBtn').innerHTML = `${ic(S.voice ? 'volon' : 'vol')}${S.voice ? 'Voice on' : 'Voice'}`; $('voiceBtn').classList.toggle('on', S.voice);
   if (!S.voice) speechSynthesis.cancel(); renderAR();
+});
+
+// ---- Walking guide: steps, countdown, turn cues, wrong-way and compass warnings ----
+// Works in any phone browser: the motion sensor counts steps (C.makeStepDetector) and the
+// compass is smoothed (C.makeHeadingFilter). Nothing here needs WebXR, so iPhones get it too.
+const STEP_M = 0.72; // average walking step in metres
+const curStep = () => S.steps[S.arStep];
+const isWalk = (s) => !!s && s.type === 'walk';
+function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+function goStep(i, auto) {
+  if (!S.steps.length) return;
+  S.arStep = Math.max(0, Math.min(i, S.steps.length - 1)); S.walked = 0; S.cued = null; S.wrongSince = 0;
+  if (auto) buzz([70, 50, 70]);
+  renderAR();
+}
+function updateLive() {
+  const s = curStep(), el = $('arLive');
+  if (!isWalk(s) || !S.motion) { el.hidden = true; return; }
+  const left = Math.max(0, Math.round(s.dist - S.walked));
+  el.hidden = false;
+  $('arLiveTxt').textContent = left > 0 ? `${left} m to go` : 'Almost there';
+  $('arLiveBar').style.width = Math.min(100, Math.round((S.walked / Math.max(1, s.dist)) * 100)) + '%';
+}
+const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+function onStep() {
+  if (S.tab !== 'ar' || !S.route) return;
+  const s = curStep(); if (!isWalk(s)) return; // stairs, elevators and stops: wait for Next or a scan
+  S.walked += STEP_M; updateLive();
+  const left = s.dist - S.walked, next = S.steps[S.arStep + 1];
+  if (next && left <= 5 && left > 0 && S.cued !== S.arStep) {
+    S.cued = S.arStep; buzz(40);
+    if (S.voice) speak(`In ${Math.max(1, Math.round(left))} metres, ${lowerFirst(next.text)}.`);
+  }
+  if (S.walked >= s.dist * 0.9) goStep(S.arStep + 1, true);
+}
+function checkHeading() {
+  const w = $('arWarn'), s = curStep();
+  let msg = '';
+  if (S.sensorsOn && S.heading != null && ((S.compassAcc != null && (S.compassAcc < 0 || S.compassAcc > 25)) || S.steadiness < 0.6)) {
+    msg = 'Compass unsure. Move your phone in a figure 8, away from metal shelves.';
+  } else if (isWalk(s) && S.heading != null && S.tab === 'ar') {
+    const off = Math.abs(C.angleDiff(s.bearing + S.settings.north, S.heading)), now = Date.now();
+    if (off > 110) {
+      S.wrongSince = S.wrongSince || now;
+      if (now - S.wrongSince > 1500) {
+        msg = 'Wrong way. Turn around.';
+        if (S.wrongWarned !== S.arStep) { S.wrongWarned = S.arStep; buzz(200); if (S.voice) speak('Wrong way. Turn around.'); }
+      }
+    } else if (off < 70) S.wrongSince = 0;
+    else if (S.wrongSince && now - S.wrongSince > 1500) msg = 'Wrong way. Turn around.';
+  }
+  w.hidden = !msg; if (w.textContent !== msg) w.textContent = msg;
+}
+// Compass and motion together: iPhones ask once ("Motion & Orientation"), and the request must
+// start inside the tap, so both permission calls are made before any await.
+async function enableSensors() {
+  if (S.sensorsOn) return true;
+  const asks = [];
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') asks.push(DeviceOrientationEvent.requestPermission());
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') asks.push(DeviceMotionEvent.requestPermission());
+  } catch (e) { /* older browsers */ }
+  const res = await Promise.all(asks.map((p) => p.catch(() => 'denied')));
+  if (res.some((r) => r !== 'granted')) { toast('Motion and compass are off. You can still tap Next at each step.'); return false; }
+  const hf = C.makeHeadingFilter(0.25);
+  const onOrient = (e) => {
+    let hd = null;
+    if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassHeading >= 0) hd = e.webkitCompassHeading;
+    else if (e.absolute && e.alpha != null) hd = 360 - e.alpha;
+    if (hd == null) return;
+    const first = S.heading == null;
+    const r = hf(hd); S.heading = r.heading; S.steadiness = r.steadiness;
+    if (first && S.tab === 'ar') renderAR(); // switch the arrow and label to the live compass
+    if (typeof e.webkitCompassAccuracy === 'number') S.compassAcc = e.webkitCompassAccuracy;
+    if (S.tab === 'ar') { const a = $('arrowSvg'), s = curStep(); if (a && isWalk(s)) a.style.transform = `perspective(500px) rotateX(48deg) rotate(${s.bearing + S.settings.north - S.heading}deg)`; checkHeading(); }
+  };
+  window.addEventListener('deviceorientationabsolute', onOrient, true);
+  window.addEventListener('deviceorientation', onOrient, true);
+  const det = C.makeStepDetector();
+  window.addEventListener('devicemotion', (e) => {
+    const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
+    if (!S.motion) { S.motion = true; updateLive(); }
+    if (det(a.x, a.y, a.z, e.timeStamp || performance.now())) onStep();
+  }, true);
+  S.sensorsOn = true;
+  $('compassBtn').innerHTML = `${ic('compass')}Compass + steps on`; $('compassBtn').classList.add('on');
+  setTimeout(() => {
+    if (S.heading == null && !S.motion) toast('No motion sensors here. Tap Next at each step.');
+    else if (S.heading == null) toast('No compass reading. The arrow follows the turn directions instead.');
+  }, 2500);
+  return true;
+}
+// One tap: voice (unlocked inside the tap, as iPhones require), motion + compass, then camera.
+$('arStart').addEventListener('click', async () => {
+  if (!S.voice && 'speechSynthesis' in window) {
+    try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) {}
+    S.voice = true; S.spoken = null; $('voiceBtn').innerHTML = `${ic('volon')}Voice on`; $('voiceBtn').classList.add('on');
+  }
+  const sensors = enableSensors();
+  if (!S.cam) await toggleCam();
+  await sensors;
+  $('arStart').textContent = 'Guide on'; $('arStart').disabled = true;
+  renderAR();
 });
 
 // Camera (shared)
@@ -2384,27 +2537,8 @@ function syncVideos() {
 $('camBtn').addEventListener('click', toggleCam);
 $('camBtn2').addEventListener('click', toggleCam);
 
-// Compass
-async function enableCompass() {
-  try {
-    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
-      const p = await DeviceOrientationEvent.requestPermission(); if (p !== 'granted') throw new Error('denied');
-    }
-    const h = (e) => {
-      let hd = null;
-      if (typeof e.webkitCompassHeading === 'number') hd = e.webkitCompassHeading;
-      else if (e.absolute && e.alpha != null) hd = 360 - e.alpha;
-      if (hd == null) return;
-      S.heading = hd;
-      if (S.tab === 'ar') { const a = $('arrowSvg'); const s = S.steps[S.arStep]; if (a && s && s.type === 'walk') a.style.transform = `perspective(500px) rotateX(48deg) rotate(${s.bearing + S.settings.north - hd}deg)`; }
-    };
-    window.addEventListener('deviceorientationabsolute', h, true);
-    window.addEventListener('deviceorientation', h, true);
-    $('compassBtn').innerHTML = `${ic('compass')}Compass on`; $('compassBtn').classList.add('on');
-    setTimeout(() => { if (S.heading == null) toast('No compass reading — using turn-by-turn arrows.'); }, 2500);
-  } catch (e) { toast('Compass not available — using turn-by-turn arrows.'); }
-}
-$('compassBtn').addEventListener('click', enableCompass);
+// Compass + motion (see enableSensors above)
+$('compassBtn').addEventListener('click', () => enableSensors().then(renderAR));
 
 // ---------------- Floor AR (WebXR, beta: Chrome on Android with ARCore) ----------------
 // Outside libraries, pinned to exact versions with Subresource Integrity: the browser refuses

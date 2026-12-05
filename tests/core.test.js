@@ -108,3 +108,21 @@ console.log('Places & list tests passed');
   assert.strictEqual(s.best.locationName, 'Stacks'); assert.strictEqual(s.onShelf, 2);
 }
 console.log('Live catalog tests passed');
+
+// ---- Walking guide maths ----
+{
+  assert.strictEqual(C.angleDiff(10, 350), 20); assert.strictEqual(C.angleDiff(350, 10), -20);
+  assert.strictEqual(C.angleDiff(180, 0), 180); assert.strictEqual(C.angleDiff(0, 180), 180); assert.strictEqual(C.angleDiff(90, 90), 0);
+  // Walking: 2 steps a second for 10 s, at 50 samples a second, with a little noise -> about 20 steps
+  const walk = (hz, amp, secs, noise) => { const det = C.makeStepDetector(); let n = 0, seed = 1; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5);
+    for (let i = 0; i < secs * 50; i++) { const t = i * 20, g = 9.81 + amp * Math.sin(2 * Math.PI * hz * t / 1000) + noise * rnd(); if (det(0.3, g, 0.5, t)) n++; } return n; };
+  const steps = walk(2, 2.2, 10, 0.4); assert.ok(steps >= 18 && steps <= 21, 'walking at 2 steps/s for 10 s counted ' + steps);
+  assert.strictEqual(walk(2, 0, 10, 0.3), 0, 'standing still counts no steps');
+  assert.ok(walk(8, 3, 10, 0.2) <= 34, 'shaking the phone is capped by the minimum gap between steps');
+  // Compass: averaging across north stays near north, and jumpy readings lower the steadiness
+  const f = C.makeHeadingFilter(); let r; for (let i = 0; i < 60; i++) r = f(i % 2 ? 358 : 2);
+  assert.ok(Math.abs(C.angleDiff(r.heading, 0)) < 3, 'smoothing across north: ' + r.heading); assert.ok(r.steadiness > 0.9);
+  const g = C.makeHeadingFilter(); for (let i = 0; i < 120; i++) r = g((i * 137) % 360);
+  assert.ok(r.steadiness < 0.5, 'scattered readings are flagged as unsteady: ' + r.steadiness);
+}
+console.log('Walking guide tests passed');

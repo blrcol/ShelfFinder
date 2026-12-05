@@ -423,7 +423,45 @@
     return { best: best.it, place: best.place, onShelf: items.filter((i) => i.status === 'shelf').length, total: items.length };
   }
 
-  const api = { cleanCall, catalogPlace, statusFromAvailability, summarizeCopies, placesOf, nearest, encodeList, decodeList, parseCall, compareCall, lookup, buildGraph, dijkstra, route, buildSteps, bearing, compassWord, findMisshelved,
+  // ---------- Walking guide: step counting and compass ----------
+  // Smallest signed difference a - b in degrees, in (-180, 180].
+  const angleDiff = (a, b) => { const d = ((a - b) % 360 + 540) % 360 - 180; return d === -180 ? 180 : d; };
+
+  // Step detector for phone accelerometer samples (m/s², including gravity). A step is one
+  // swing of the acceleration magnitude above and back below its running average, so it
+  // works however the phone is held. Returns feed(x, y, z, tMs) -> true on each step.
+  function makeStepDetector(opts) {
+    const o = Object.assign({ up: 0.8, down: 0.4, minGap: 300, fastA: 0.3, slowA: 0.02 }, opts);
+    let fast = null, slow = null, armed = false, last = -Infinity;
+    return function feed(x, y, z, t) {
+      const m = Math.sqrt(x * x + y * y + z * z);
+      if (!Number.isFinite(m)) return false;
+      if (fast === null) { fast = slow = m; return false; }
+      fast += o.fastA * (m - fast); slow += o.slowA * (m - slow);
+      if (!armed && fast > slow + o.up) armed = true;
+      else if (armed && fast < slow - o.down) {
+        armed = false;
+        if (t - last >= o.minGap) { last = t; return true; }
+      }
+      return false;
+    };
+  }
+
+  // Compass smoothing on the circle (so 359° and 1° average to 0°, not 180°).
+  // feed(deg) -> { heading, steadiness }; steadiness 0..1 drops when readings jump around
+  // (steel shelving, a phone that needs calibrating).
+  function makeHeadingFilter(alpha) {
+    const a = alpha || 0.2, b = 0.05;
+    let x = null, y = null, sx = 0, sy = 0;
+    return function feed(deg) {
+      const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+      if (x === null) { x = c; y = s; sx = c; sy = s; }
+      else { x += a * (c - x); y += a * (s - y); sx += b * (c - sx); sy += b * (s - sy); }
+      return { heading: (Math.atan2(y, x) * 180 / Math.PI + 360) % 360, steadiness: Math.min(1, Math.hypot(sx, sy)) };
+    };
+  }
+
+  const api = { angleDiff, makeStepDetector, makeHeadingFilter, cleanCall, catalogPlace, statusFromAvailability, summarizeCopies, placesOf, nearest, encodeList, decodeList, parseCall, compareCall, lookup, buildGraph, dijkstra, route, buildSteps, bearing, compassWord, findMisshelved,
     planTrip, normCall, extractCalls, extractCallsFromLines, outOfOrder, parseCSV, catalogFromCSV, applyFbEvent };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SFCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);
