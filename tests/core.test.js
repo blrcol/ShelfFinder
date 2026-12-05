@@ -126,3 +126,28 @@ console.log('Live catalog tests passed');
   assert.ok(r.steadiness < 0.5, 'scattered readings are flagged as unsteady: ' + r.steadiness);
 }
 console.log('Walking guide tests passed');
+
+// ---- Learning from walks ----
+{
+  const rows = [];
+  // 30 walks on a hallway whose compass reads 12° clockwise of the map, a few wild ones mixed in
+  for (let i = 0; i < 30; i++) rows.push({ leg: 'L3:a>L3:b', steps: 14, stepM: 0.7, dist: 10, off: 12 + ((i % 5) - 2), steady: 0.9, how: 'auto' });
+  rows.push({ leg: 'L3:a>L3:b', steps: 14, stepM: 0.7, dist: 10, off: -150, steady: 0.95, how: 'auto' });
+  // an aisle near steel shelving: arrow 25° further off, and people need 30% more distance
+  for (let i = 0; i < 8; i++) rows.push({ leg: 'L2:x>L2:y', steps: 26, stepM: 0.7, dist: 14, off: 37, steady: 0.85, how: 'next' });
+  // junk is ignored
+  rows.push({ leg: 'not a leg', steps: 1, dist: 1 }, { leg: 'L3:a>L3:b', steps: 'x', dist: 5 }, null);
+  const s = C.summarizeWalks(rows);
+  assert.strictEqual(s.walks, 39);
+  assert.ok(s.north && Math.abs(s.north.offset - 14) < 3, 'global compass offset ' + JSON.stringify(s.north));
+  const aisle = s.legs.find((l) => l.leg === 'L2:x>L2:y');
+  assert.ok(aisle && Math.abs(aisle.off - 23) < 4, 'aisle residual ' + JSON.stringify(aisle));
+  assert.ok(aisle.scale > 1.2 && aisle.scale < 1.4, 'aisle distance scale ' + aisle.scale);
+  assert.ok(!s.legs.find((l) => l.leg === 'L3:a>L3:b'), 'the main hallway needs no fix of its own');
+  // too few walks: no suggestions
+  const few = C.summarizeWalks(rows.slice(0, 4));
+  assert.strictEqual(few.north, null); assert.strictEqual(few.legs.length, 0);
+  // averaging across north
+  assert.ok(Math.abs(C.angleDiff(C.circMean([358, 2, 359, 1]).mean, 0)) < 1);
+}
+console.log('Walk learning tests passed');

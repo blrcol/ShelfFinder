@@ -2,42 +2,68 @@
   "rules": {
     ".read": false,
     ".write": false,
-
     "staff": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": false
       }
     },
-
     "shelffinder": {
       ".read": true,
-
       "books": {
         ".write": "auth != null && root.child('staff').child(auth.uid).val() === true",
         "$key": {
           ".validate": "$key.matches(/^(b[0-9]{1,9}|m[0-9]{6,25})$/) && newData.hasChildren(['id', 'title', 'status']) && newData.child('id').isNumber() && newData.child('title').isString() && newData.child('title').val().length <= 500 && newData.child('status').val().matches(/^(shelf|lasr|online|cart|transit|out|away|elsewhere|missing)$/)",
-          "author": { ".validate": "newData.isString() && newData.val().length <= 300" },
-          "call": { ".validate": "newData.isString() && newData.val().length <= 100" },
-          "isbn": { ".validate": "newData.isString() && newData.val().length <= 20" },
-          "mms": { ".validate": "newData.isString() && newData.val().matches(/^[0-9]{6,25}$/)" },
-          "seen": { ".validate": "newData.isString() && newData.val().length <= 40" },
+          "author": {
+            ".validate": "newData.isString() && newData.val().length <= 300"
+          },
+          "call": {
+            ".validate": "newData.isString() && newData.val().length <= 100"
+          },
+          "isbn": {
+            ".validate": "newData.isString() && newData.val().length <= 20"
+          },
+          "mms": {
+            ".validate": "newData.isString() && newData.val().matches(/^[0-9]{6,25}$/)"
+          },
+          "seen": {
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          },
           "loc": {
             ".validate": "newData.hasChildren(['range', 'face', 'section', 'shelf'])",
-            "range": { ".validate": "newData.isString() && newData.val().length <= 40" },
-            "face": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z]{1,2}$/)" },
-            "section": { ".validate": "newData.isNumber()" },
-            "shelf": { ".validate": "newData.isNumber()" },
-            "pos": { ".validate": "newData.isNumber()" },
-            "$other": { ".validate": false }
+            "range": {
+              ".validate": "newData.isString() && newData.val().length <= 40"
+            },
+            "face": {
+              ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z]{1,2}$/)"
+            },
+            "section": {
+              ".validate": "newData.isNumber()"
+            },
+            "shelf": {
+              ".validate": "newData.isNumber()"
+            },
+            "pos": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
           },
-          "id": { ".validate": true },
-          "title": { ".validate": true },
-          "status": { ".validate": true },
-          "$other": { ".validate": false }
+          "id": {
+            ".validate": true
+          },
+          "title": {
+            ".validate": true
+          },
+          "status": {
+            ".validate": true
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       },
-
       "reports": {
         "$key": {
           ".write": "auth != null && root.child('staff').child(auth.uid).val() === true && !newData.exists()",
@@ -45,13 +71,82 @@
           "$report": {
             ".write": "!data.exists() && newData.exists()",
             ".validate": "newData.hasChildren(['at']) && newData.child('at').val() === now",
-            "at": { ".validate": "newData.isNumber()" },
-            "$other": { ".validate": false }
+            "at": {
+              ".validate": "newData.isNumber()"
+            },
+            "$other": {
+              ".validate": false
+            }
           }
         }
       },
-
-      "$other": { ".validate": false }
+      "config": {
+        ".write": "auth != null && root.child('staff').child(auth.uid).val() === true",
+        "north": {
+          ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+        },
+        "legs": {
+          "$leg": {
+            ".validate": "$leg.matches(/^L[1-5]:[A-Za-z0-9_-]{1,30}>L[1-5]:[A-Za-z0-9_-]{1,30}$/)",
+            "off": {
+              ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
+            },
+            "scale": {
+              ".validate": "newData.isNumber() && newData.val() >= 0.5 && newData.val() <= 2"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "walks": {
+      ".read": "auth != null && root.child('staff').child(auth.uid).val() === true",
+      "staff": {
+        "$walk": {
+          ".write": "auth != null && root.child('staff').child(auth.uid).val() === true && !data.exists()"
+        }
+      },
+      "legs": {
+        "$row": {
+          ".write": "!data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['leg', 'steps', 'stepM', 'dist', 'how', 'at']) && newData.child('at').val() === now",
+          "leg": {
+            ".validate": "newData.isString() && newData.val().matches(/^L[1-5]:[A-Za-z0-9_-]{1,30}>L[1-5]:[A-Za-z0-9_-]{1,30}$/)"
+          },
+          "steps": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 3000"
+          },
+          "stepM": {
+            ".validate": "newData.isNumber() && newData.val() >= 0.3 && newData.val() <= 1.3"
+          },
+          "dist": {
+            ".validate": "newData.isNumber() && newData.val() > 0 && newData.val() <= 1000"
+          },
+          "off": {
+            ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+          },
+          "steady": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1"
+          },
+          "how": {
+            ".validate": "newData.isString() && newData.val().matches(/^(auto|next)$/)"
+          },
+          "at": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
     }
   }
 }

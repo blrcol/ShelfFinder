@@ -461,7 +461,54 @@
     };
   }
 
-  const api = { angleDiff, makeStepDetector, makeHeadingFilter, cleanCall, catalogPlace, statusFromAvailability, summarizeCopies, placesOf, nearest, encodeList, decodeList, parseCall, compareCall, lookup, buildGraph, dijkstra, route, buildSteps, bearing, compassWord, findMisshelved,
+  // ---------- Learning from walks ----------
+  // Each finished stretch of a walk gives a row: { leg: 'L3:a>L3:b', steps, stepM, dist (map metres),
+  // off (compass heading minus the map's bearing while walking, degrees), steady (0..1), how: 'auto'|'next' }.
+  // summarizeWalks turns many rows into suggested fixes. It is robust to odd rows: angles use a
+  // trimmed circular mean, distances a median, and nothing is suggested without enough walks.
+  function circMean(degs) {
+    let x = 0, y = 0;
+    for (const d of degs) { x += Math.cos(d * Math.PI / 180); y += Math.sin(d * Math.PI / 180); }
+    return { mean: (Math.atan2(y, x) * 180 / Math.PI + 360) % 360, r: degs.length ? Math.hypot(x, y) / degs.length : 0 };
+  }
+  // Median angle: unwrap around the circular mean, drop anything over 60° away, take the median,
+  // so a few distorted spots (steel shelving) can't drag the building-wide value.
+  function robustAngle(degs) {
+    if (!degs.length) return null;
+    const m0 = circMean(degs).mean;
+    const d = degs.map((x) => angleDiff(x, m0)).filter((x) => Math.abs(x) <= 60);
+    if (!d.length) return null;
+    return { mean: Math.round(angleDiff(m0 + median(d), 0) * 10) / 10, n: d.length };
+  }
+  const median = (a) => { const s = [...a].sort((p, q) => p - q), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
+  const LEG_RE = /^L[1-5]:[A-Za-z0-9_-]{1,30}>L[1-5]:[A-Za-z0-9_-]{1,30}$/;
+  function summarizeWalks(rows, opts) {
+    const o = Object.assign({ minNorth: 10, minLeg: 5, northMin: 5, legOffMin: 10, scaleMin: 0.15 }, opts);
+    const ok = (rows || []).filter((r) => r && typeof r.leg === 'string' && LEG_RE.test(r.leg) && Number.isFinite(+r.steps) && Number.isFinite(+r.dist) && +r.dist > 0);
+    const hasOff = (r) => Number.isFinite(+r.off) && (+r.steady || 0) >= 0.7;
+    const north = robustAngle(ok.filter(hasOff).map((r) => +r.off));
+    const base = north && north.n >= o.minNorth ? north.mean : 0;
+    const groups = {};
+    for (const r of ok) (groups[r.leg] = groups[r.leg] || []).push(r);
+    const legs = [];
+    for (const [leg, rs] of Object.entries(groups)) {
+      const out = { leg, walks: rs.length };
+      const lo = robustAngle(rs.filter(hasOff).map((r) => +r.off));
+      if (lo && lo.n >= o.minLeg) { const res = Math.round(angleDiff(lo.mean, base) * 10) / 10; if (Math.abs(res) >= o.legOffMin) { out.off = res; out.offN = lo.n; } }
+      const ratios = rs.filter((r) => r.how === 'next' && +r.steps >= 3 && Number.isFinite(+r.stepM))
+        .map((r) => Math.max(0.3, Math.min(3, (+r.steps * +r.stepM) / +r.dist)));
+      if (ratios.length >= o.minLeg) { const m = Math.round(median(ratios) * 100) / 100; if (Math.abs(m - 1) >= o.scaleMin) { out.scale = m; out.scaleN = ratios.length; } }
+      if (out.off != null || out.scale != null) legs.push(out);
+    }
+    legs.sort((a, b) => b.walks - a.walks);
+    return {
+      walks: ok.length,
+      north: north && north.n >= o.minNorth && Math.abs(north.mean) >= o.northMin ? { offset: north.mean, n: north.n } : null,
+      northSeen: north, legs
+    };
+  }
+
+  const api = { summarizeWalks, circMean, angleDiff, makeStepDetector, makeHeadingFilter, cleanCall, catalogPlace, statusFromAvailability, summarizeCopies, placesOf, nearest, encodeList, decodeList, parseCall, compareCall, lookup, buildGraph, dijkstra, route, buildSteps, bearing, compassWord, findMisshelved,
     planTrip, normCall, extractCalls, extractCallsFromLines, outOfOrder, parseCSV, catalogFromCSV, applyFbEvent };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.SFCore = api;
 })(typeof window !== 'undefined' ? window : globalThis);

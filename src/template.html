@@ -323,6 +323,11 @@ label.f{display:block;font-size:13px;color:var(--ink);margin:12px 0 4px}
 .livebar span{padding:2px 8px;border-radius:3px;background:rgba(0,0,0,.7);white-space:nowrap}
 .arwarn{position:absolute;left:10px;right:calc(min(28%, 160px) + 24px);top:48px;z-index:6;padding:8px 14px;border-radius:4px;background:#b3001e;color:#fff;font-weight:600;text-align:center;box-shadow:0 4px 14px #0008}
 .livebar[hidden],.arwarn[hidden]{display:none}
+.sharebox{margin-top:12px;padding:12px 14px;border:1px solid #c5d3e2;border-radius:3px;background:var(--off);display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--ink)}
+.sharebox .row{gap:10px;margin-top:4px}
+.btn.rec{background:linear-gradient(180deg,#ff8a8a,#c40020);color:#fff;border-color:#7a0010}
+.tunelist{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.tunelist .item{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:3px;background:#fff;font-size:14px}
 .facebar{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 .facebar .lbl{font-size:13px;color:var(--muted);margin-right:8px}
 .face{position:absolute;left:4%;right:4%;top:17%;bottom:5%;display:grid;gap:0;z-index:3}
@@ -627,8 +632,15 @@ h2[tabindex="-1"]:focus,main:focus{outline:none}
       <button class="hbtn" id="compassBtn"><svg class="i" aria-hidden="true"><use href="#i-compass"/></svg>Compass</button>
       <button class="hbtn" id="voiceBtn"><svg class="i" aria-hidden="true"><use href="#i-vol"/></svg>Voice</button>
       <button class="hbtn" id="arScan"><svg class="i" aria-hidden="true"><use href="#i-scan"/></svg>Scan</button>
+      <button class="hbtn hidden" id="recBtn" type="button">Record walk</button>
       <button class="hbtn hidden" id="xrBtn"><svg class="i" aria-hidden="true"><use href="#i-xr"/></svg>Floor AR</button>
     </div>
+    <div id="shareAsk" class="sharebox hidden" role="group" aria-labelledby="shareAskTitle">
+      <b id="shareAskTitle">Help improve the directions?</b>
+      <span>ShelfFinder can share anonymous step counts and compass readings for each stretch you walk, so the arrow and distances get more accurate for everyone. No name, account or location history.</span>
+      <div class="row"><button class="btn" type="button" id="shareYes">Yes, share</button><button class="btn sec" type="button" id="shareNo">No thanks</button></div>
+    </div>
+    <label class="check small hidden" id="shareRow" style="margin-top:10px"><input type="checkbox" id="shareWalks"> Share anonymous walk data to improve directions</label>
   </div>
   <div class="stagewrap">
     <div class="stage sim" id="arStage">
@@ -739,6 +751,12 @@ h2[tabindex="-1"]:focus,main:focus{outline:none}
       </form>
       <div id="staffSignedIn" class="row hidden"><button class="btn sec" type="button" id="staffSignOut">Sign out</button></div>
       <p class="small" id="fbStatus" role="status"></p>
+      <div id="tuneBox" class="hidden">
+        <h3>Directions from walk data</h3>
+        <p class="muted small" style="margin-top:0">Walks that students share anonymously, and walks you record on the AR Guide tab, show where the arrow or distances are off. Nothing changes until you apply a fix, and each fix applies to everyone.</p>
+        <button class="btn sec" type="button" id="tuneCheck">Check walk data</button>
+        <div id="tuneOut" aria-live="polite"></div>
+      </div>
       <h3>Catalog data</h3>
       <div class="row">
         <label class="btn sec"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg>Import catalog CSV<input type="file" id="csvFile" accept=".csv,text/csv" class="vh"></label>
@@ -936,7 +954,7 @@ const Staff = {
     return this.idToken;
   },
   async resetPassword(email) { await this.call('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=' + encodeURIComponent(FB.apiKey), { requestType: 'PASSWORD_RESET', email }); },
-  signOut() { Object.assign(this, { uid: null, email: '', idToken: null, refreshToken: null, exp: 0, isStaff: false }); Sync.disconnect(); renderStaff(); }
+  signOut() { if (Rec.on) { Rec.on = false; Rec.d = null; } Object.assign(this, { uid: null, email: '', idToken: null, refreshToken: null, exp: 0, isStaff: false }); Sync.disconnect(); renderStaff(); }
 };
 
 const Sync = {
@@ -966,6 +984,7 @@ const Sync = {
   },
   apply() {
     const T = this.tree || {}, books = T.books || {}, reps = T.reports || {};
+    if (T.config) applyConfig(T.config);
     for (const [k, raw] of Object.entries(books)) if (/^b\d+$/.test(k) && !S.books.some((b) => syncKey(b) === k)) { const rec = cleanBook(raw); if (rec && !rec.mms) S.books.push(Object.assign(rec, { reports: [] })); }
     S.books.forEach((b) => this.overlay(b, books[syncKey(b)], reps[syncKey(b)]));
     if (S.mode === 'trip' || S.sel) computeRoute(true); else renderAll();
@@ -999,10 +1018,61 @@ const Sync = {
   disconnect() { this.es && this.es.close(); this.es = null; this.url = null; setSync('Local'); }
 };
 function setSync(t) { $('syncChip').textContent = t; renderStaff(t); }
+// Shared corrections (north offset, per-stretch arrow angle and distance), approved by a librarian.
+S.cfg = { north: null, legs: {} };
+function applyConfig(c) {
+  c = c && typeof c === 'object' ? c : {};
+  S.cfg = { north: Number.isFinite(+c.north) ? +c.north : null, legs: c.legs && typeof c.legs === 'object' ? c.legs : {} };
+  if (S.cfg.north != null) S.settings.north = S.cfg.north;
+}
+async function loadConfig() {
+  if (!FB_ON) return;
+  try { const r = await fetch(`${FB_URL}/shelffinder/config.json`); if (r.ok) { applyConfig(await r.json()); if (S.tab === 'ar') renderAR(); } } catch (e) {}
+}
+async function setConfig(path, value) {
+  const t = await Staff.token(); if (!t) return false;
+  const url = `${FB_URL}/shelffinder/config/${path.split('/').map(encodeURIComponent).join('/')}.json?auth=${encodeURIComponent(t)}`;
+  const r = await fetch(url, value == null ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify(value) }).catch(() => null);
+  if (!r || !r.ok) { toast('Couldn’t save the fix.'); return false; }
+  await loadConfig(); return true;
+}
+const legName = (k) => k.split('>').map((id) => (G[id] && G[id].label) || id.split(':')[1]).join(' → ') + ' · ' + FLOOR(k.split(':')[0]).name;
+async function checkWalks() {
+  const out = $('tuneOut'); out.textContent = 'Loading walk data…';
+  const t = await Staff.token(); if (!t) { out.textContent = 'Sign in again first.'; return; }
+  const r = await fetch(`${FB_URL}/walks/legs.json?orderBy=%22$key%22&limitToLast=5000&auth=${encodeURIComponent(t)}`).catch(() => null);
+  if (!r || !r.ok) { out.textContent = 'Couldn’t load walk data.'; return; }
+  const rows = Object.values((await r.json()) || {}), sum = C.summarizeWalks(rows);
+  const cur = S.cfg.north != null ? S.cfg.north : 0;
+  let h = `<p class="small">${sum.walks} stretch${sum.walks === 1 ? '' : 'es'} walked so far. Current north correction: ${cur}°.</p><div class="tunelist">`;
+  if (sum.north && Math.abs(C.angleDiff(sum.north.offset, cur)) < 3) h += `<div class="item"><span>North matches the walk data (${sum.north.offset}° from ${sum.north.n} walks). Nothing to fix.</span></div>`;
+  else if (sum.north) h += `<div class="item"><span>The compass reads <b>${sum.north.offset}°</b> off the map across the building (from ${sum.north.n} walks).</span><button class="btn sm" type="button" data-fix="north" data-v="${sum.north.offset}">Apply</button></div>`;
+  else h += `<div class="item"><span>Not enough steady compass readings yet to check north${sum.northSeen ? ` (so far about ${sum.northSeen.mean}° from ${sum.northSeen.n})` : ''}. It needs 10.</span></div>`;
+  for (const l of sum.legs) {
+    const inUse = (S.cfg.legs || {})[l.leg] || {};
+    if (Number.isFinite(+inUse.off) && l.off != null && Math.abs(+inUse.off - l.off) < 3) l.off = null;
+    if (Number.isFinite(+inUse.scale) && l.scale != null && Math.abs(+inUse.scale - l.scale) < 0.05) l.scale = null;
+    if (l.off != null) h += `<div class="item"><span>${esc(legName(l.leg))}: the arrow is about <b>${l.off}°</b> off here (from ${l.offN} walks).</span><button class="btn sm" type="button" data-fix="off" data-leg="${esc(l.leg)}" data-v="${l.off}">Apply</button></div>`;
+    if (l.scale != null) h += `<div class="item"><span>${esc(legName(l.leg))}: people walk about <b>×${l.scale}</b> the map’s distance (from ${l.scaleN} walks).</span><button class="btn sm" type="button" data-fix="scale" data-leg="${esc(l.leg)}" data-v="${l.scale}">Apply</button></div>`;
+  }
+  for (const [k, v] of Object.entries(S.cfg.legs || {})) h += `<div class="item"><span>In use: ${esc(legName(k))}${Number.isFinite(+v.off) ? ` · arrow ${+v.off}°` : ''}${Number.isFinite(+v.scale) ? ` · distance ×${+v.scale}` : ''}</span><button class="btn sec sm" type="button" data-unfix="${esc(k)}">Remove</button></div>`;
+  out.innerHTML = h + '</div>';
+}
+$('tuneCheck').addEventListener('click', checkWalks);
+$('tuneOut').addEventListener('click', async (e) => {
+  const f = e.target.closest('[data-fix]'), u = e.target.closest('[data-unfix]');
+  if (!f && !u) return;
+  let ok;
+  if (u) ok = await setConfig('legs/' + u.dataset.unfix, null);
+  else if (f.dataset.fix === 'north') ok = await setConfig('north', +f.dataset.v);
+  else ok = await setConfig(`legs/${f.dataset.leg}/${f.dataset.fix}`, +f.dataset.v);
+  if (ok) { toast('Fix applied for everyone.'); checkWalks(); }
+});
 function renderStaff(t) {
   const st = $('fbStatus'); if (!st) return;
   $('staffForm').classList.toggle('hidden', !FB_ON || !!Staff.uid);
   $('staffSignedIn').classList.toggle('hidden', !Staff.uid);
+  $('tuneBox').classList.toggle('hidden', !(FB_ON && Staff.isStaff)); renderRec();
   if (!FB_ON) st.textContent = 'The shared database isn’t set up yet, so changes stay on this device.';
   else if (Staff.isStaff) st.textContent = `Signed in as ${Staff.email}. Changes are saved for everyone · ${t || $('syncChip').textContent}`;
   else if (Staff.uid) st.textContent = `Signed in as ${Staff.email}, but this account isn’t on the staff list yet, so changes stay on this device. Ask the ShelfFinder owner to add staff ID ${Staff.uid}.`;
@@ -1458,7 +1528,7 @@ function computeRoute(keepStep) {
   S.route = null; S.steps = []; S.stops = []; S.trip = null;
   if (S.mode === 'trip') computeTrip(); else computeSingle();
   S.arStep = Math.min(keep, Math.max(0, S.steps.length - 1));
-  if (!keepStep) { S.walked = 0; S.cued = null; }
+  if (!keepStep) { S.walked = 0; S.cued = null; S.leg = null; }
   if (S.route && !keepStep) S.mapFloor = G[S.start].floor;
   renderAll();
 }
@@ -1623,8 +1693,8 @@ function renderAR() {
   $('arNext').innerHTML = S.arStep === S.steps.length - 1 ? `Done${ic('check')}` : `Next${ic('right')}`;
   let rot = 0, top = ARROW, extra = '';
   if (s.type === 'walk') {
-    rot = S.heading != null ? s.bearing + S.settings.north - S.heading : s.turn;
-    extra = `<div class="dist">~${s.dist} m · about ${Math.max(1, Math.round(s.dist / STEP_M))} steps${S.heading == null ? ' · relative to the way you’re walking' : ' · live compass'}</div>`;
+    rot = S.heading != null ? targetBearing(s) - S.heading : s.turn;
+    extra = `<div class="dist">~${Math.round(effDist(s))} m · about ${Math.max(1, Math.round(effDist(s) / STEP_M))} steps${S.heading == null ? ' · relative to the way you’re walking' : ' · live compass'}</div>`;
   } else if (s.type === 'floor') {
     top = `<div class="bigic">${ic(s.up ? 'aup' : 'adown')}</div>`;
     extra = `<div class="dist">${esc(s.sub)} Scan the landing marker when you arrive.</div>`;
@@ -1655,11 +1725,12 @@ $('arPrev').addEventListener('click', () => goStep(S.arStep - 1));
 $('arNext').addEventListener('click', () => {
   if (S.arStep < S.steps.length - 1) { goStep(S.arStep + 1); return; }
   toast(S.mode === 'trip' ? 'Trip complete — enjoy your books!' : 'You’ve arrived — check the call-number signs.');
+  if (Rec.on) Rec.stop();
   if (S.voice) speak('You have arrived.');
 });
 $('arScan').addEventListener('click', () => openScanner('Scan the nearest marker', 'any', (m) => {
   if (m.kind === 'range') { S.facingRange = m.range; S.shelfFace = m.face; setTab('shelf'); return; }
-  S.start = m.id; computeRoute(); toast('Re-routed from ' + m.name);
+  Rec.ev('scan', { at: m.id }); S.start = m.id; computeRoute(); toast('Re-routed from ' + m.name);
 }));
 $('voiceBtn').addEventListener('click', () => {
   if (!('speechSynthesis' in window)) { toast('Voice not supported in this browser'); return; }
@@ -1670,35 +1741,115 @@ $('voiceBtn').addEventListener('click', () => {
 // ---- Walking guide: steps, countdown, turn cues, wrong-way and compass warnings ----
 // Works in any phone browser: the motion sensor counts steps (C.makeStepDetector) and the
 // compass is smoothed (C.makeHeadingFilter). Nothing here needs WebXR, so iPhones get it too.
-const STEP_M = 0.72; // average walking step in metres
+// Average walking step in metres, learned on this device from how far people really walk
+// (kept only in this browser, like the other preferences).
+let STEP_M = (() => { try { const v = +localStorage.getItem('shelffinder.stepm'); return v >= 0.45 && v <= 1 ? v : 0.72; } catch (e) { return 0.72; } })();
+function saveStepM(v) { STEP_M = Math.max(0.45, Math.min(1, v)); try { localStorage.setItem('shelffinder.stepm', STEP_M.toFixed(3)); } catch (e) {} }
+// Corrections a librarian approved from walk data (shared for everyone, read once at start).
+const legKey = (s) => (s && s.nodes && s.nodes.length > 1 ? s.nodes[0] + '>' + s.nodes[s.nodes.length - 1] : null);
+function legAdj(s) {
+  const L = (S.cfg && S.cfg.legs && S.cfg.legs[legKey(s)]) || {};
+  return { off: Number.isFinite(+L.off) ? Math.max(-90, Math.min(90, +L.off)) : 0, scale: Number.isFinite(+L.scale) ? Math.max(0.5, Math.min(2, +L.scale)) : 1 };
+}
+const effDist = (s) => s.dist * legAdj(s).scale;
+const targetBearing = (s) => s.bearing + S.settings.north + legAdj(s).off;
 const curStep = () => S.steps[S.arStep];
 const isWalk = (s) => !!s && s.type === 'walk';
 function buzz(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
 function goStep(i, auto) {
   if (!S.steps.length) return;
-  S.arStep = Math.max(0, Math.min(i, S.steps.length - 1)); S.walked = 0; S.cued = null; S.wrongSince = 0;
-  if (auto) buzz([70, 50, 70]);
+  const to = Math.max(0, Math.min(i, S.steps.length - 1));
+  // Went back right after an automatic move: we moved on too early, so this person's steps are shorter.
+  if (!auto && to < S.arStep && S.lastAuto && Date.now() - S.lastAuto < 10000) saveStepM(STEP_M * 0.96);
+  endLeg(auto ? 'auto' : to > S.arStep ? 'next' : 'back');
+  Rec.ev(auto ? 'auto' : 'manual', { to });
+  S.arStep = to; S.walked = 0; S.cued = null; S.wrongSince = 0;
+  if (auto) { buzz([70, 50, 70]); S.lastAuto = Date.now(); } else S.lastAuto = 0;
   renderAR();
 }
+// Each finished stretch of walking becomes one anonymous row (see C.summarizeWalks).
+function startLeg() { const s = curStep(); S.leg = isWalk(s) ? { key: legKey(s), i: S.arStep, steps: 0, offs: [], st: [], lastStep: 0, lastOff: 0 } : null; }
+function endLeg(how) {
+  const L = S.leg; S.leg = null;
+  if (!L || L.i !== S.arStep || how === 'back' || L.steps < 3 || !L.key) return;
+  const s = S.steps[L.i]; if (!isWalk(s)) return;
+  const row = { leg: L.key, steps: L.steps, stepM: Math.round(STEP_M * 1000) / 1000, dist: s.dist, how };
+  if (L.offs.length >= 5) { row.off = Math.round(C.angleDiff(C.circMean(L.offs).mean, 0) * 10) / 10; row.steady = Math.round((L.st.reduce((a, b) => a + b, 0) / L.st.length) * 100) / 100; }
+  // Tapped Next themselves: they reached the turn, so learn this person's step length from it.
+  if (how === 'next' && L.steps >= 4) { const e = effDist(s) / L.steps; if (e >= 0.45 && e <= 1) saveStepM(0.8 * STEP_M + 0.2 * e); }
+  Rec.leg(row);
+  if (shareOn()) Walks.send(row);
+}
+const Walks = {
+  send(row) { if (FB_ON) fetch(`${FB_URL}/walks/legs.json`, { method: 'POST', body: JSON.stringify(Object.assign({}, row, { at: { '.sv': 'timestamp' } })) }).catch(() => {}); }
+};
+const shareOn = () => { try { return localStorage.getItem('shelffinder.share') === 'yes'; } catch (e) { return false; } };
+const shareAsked = () => { try { return localStorage.getItem('shelffinder.share') != null; } catch (e) { return true; } };
+function setShare(v) { try { localStorage.setItem('shelffinder.share', v ? 'yes' : 'no'); } catch (e) {} renderShare(); }
+function renderShare() {
+  $('shareRow').classList.toggle('hidden', !FB_ON || !shareAsked());
+  $('shareWalks').checked = shareOn();
+  if (shareAsked()) $('shareAsk').classList.add('hidden');
+}
+$('shareYes').addEventListener('click', () => { setShare(true); toast('Thanks! Your walks will help improve the directions.'); });
+$('shareNo').addEventListener('click', () => setShare(false));
+$('shareWalks').addEventListener('change', (e) => setShare(e.target.checked));
+
+// Staff only: record a whole walk (every step, compass reading, motion sample and button press)
+// to the shared database, so the step counter and arrow can be tuned from real data.
+const Rec = {
+  on: false, d: null,
+  start() {
+    this.on = true;
+    this.d = { started: new Date().toISOString(), device: /iPhone|iPad/.test(navigator.userAgent) ? 'iOS' : /Android/.test(navigator.userAgent) ? 'Android' : 'other',
+      stepM: STEP_M, north: S.settings.north, interval: null, t0: performance.now(), events: [], headings: [], accel: [], legs: [],
+      route: S.steps.map((s) => ({ type: s.type, dist: s.dist || 0, bearing: s.bearing != null ? Math.round(s.bearing) : null, floor: s.floor, leg: isWalk(s) ? legKey(s) : null })) };
+    this.ev('start');
+  },
+  ev(k, extra) { if (this.on) this.d.events.push(Object.assign({ t: Math.round(performance.now() - this.d.t0), k, i: S.arStep }, extra || {})); },
+  head(h, st) { if (!this.on) return; const t = Math.round(performance.now() - this.d.t0), L = this.d.headings[this.d.headings.length - 1]; if (!L || t - L[0] >= 250) this.d.headings.push([t, Math.round(h), Math.round(st * 100) / 100]); },
+  acc(m) { if (this.on && this.d.accel.length < 30000) this.d.accel.push(Math.round(m * 100) / 100); },
+  leg(row) { if (this.on) this.d.legs.push(row); },
+  async stop() {
+    if (!this.on) return; this.on = false; renderRec();
+    const d = this.d; this.d = null; d.ms = Math.round(performance.now() - d.t0); delete d.t0;
+    const steps = d.events.filter((e) => e.k === 'step').length;
+    const t = await Staff.token(); if (!t) { toast('Sign in again to save the walk.'); return; }
+    const r = await fetch(`${FB_URL}/walks/staff.json?auth=${encodeURIComponent(t)}`, { method: 'POST', body: JSON.stringify(d) }).catch(() => null);
+    toast(r && r.ok ? `Walk saved for tuning (${steps} steps).` : 'Couldn’t save the walk. Check your connection.');
+  }
+};
+function renderRec() {
+  const b = $('recBtn'); b.classList.toggle('hidden', !(FB_ON && Staff.isStaff));
+  b.textContent = Rec.on ? '● Recording, tap to save' : 'Record walk'; b.classList.toggle('rec', Rec.on);
+}
+$('recBtn').addEventListener('click', () => {
+  if (Rec.on) { Rec.stop(); return; }
+  if (!S.route) { toast('Pick a book or plan a trip first.'); return; }
+  if (!S.sensorsOn) { toast('Tap Start guide first, so the sensors are on.'); return; }
+  Rec.start(); renderRec(); toast('Recording. Walk the route, then tap Recording to save.');
+});
 function updateLive() {
   const s = curStep(), el = $('arLive');
   if (!isWalk(s) || !S.motion) { el.hidden = true; return; }
-  const left = Math.max(0, Math.round(s.dist - S.walked));
+  const left = Math.max(0, Math.round(effDist(s) - S.walked));
   el.hidden = false;
   $('arLiveTxt').textContent = left > 0 ? `${left} m to go` : 'Almost there';
-  $('arLiveBar').style.width = Math.min(100, Math.round((S.walked / Math.max(1, s.dist)) * 100)) + '%';
+  $('arLiveBar').style.width = Math.min(100, Math.round((S.walked / Math.max(1, effDist(s))) * 100)) + '%';
 }
 const lowerFirst = (t) => t.charAt(0).toLowerCase() + t.slice(1);
 function onStep() {
   if (S.tab !== 'ar' || !S.route) return;
   const s = curStep(); if (!isWalk(s)) return; // stairs, elevators and stops: wait for Next or a scan
+  if (!S.leg || S.leg.i !== S.arStep) startLeg();
+  S.leg.steps++; S.leg.lastStep = Date.now(); Rec.ev('step');
   S.walked += STEP_M; updateLive();
-  const left = s.dist - S.walked, next = S.steps[S.arStep + 1];
+  const left = effDist(s) - S.walked, next = S.steps[S.arStep + 1];
   if (next && left <= 5 && left > 0 && S.cued !== S.arStep) {
     S.cued = S.arStep; buzz(40);
     if (S.voice) speak(`In ${Math.max(1, Math.round(left))} metres, ${lowerFirst(next.text)}.`);
   }
-  if (S.walked >= s.dist * 0.9) goStep(S.arStep + 1, true);
+  if (S.walked >= effDist(s) * 0.9) goStep(S.arStep + 1, true);
 }
 function checkHeading() {
   const w = $('arWarn'), s = curStep();
@@ -1706,12 +1857,12 @@ function checkHeading() {
   if (S.sensorsOn && S.heading != null && ((S.compassAcc != null && (S.compassAcc < 0 || S.compassAcc > 25)) || S.steadiness < 0.6)) {
     msg = 'Compass unsure. Move your phone in a figure 8, away from metal shelves.';
   } else if (isWalk(s) && S.heading != null && S.tab === 'ar') {
-    const off = Math.abs(C.angleDiff(s.bearing + S.settings.north, S.heading)), now = Date.now();
+    const off = Math.abs(C.angleDiff(targetBearing(s), S.heading)), now = Date.now();
     if (off > 110) {
       S.wrongSince = S.wrongSince || now;
       if (now - S.wrongSince > 1500) {
         msg = 'Wrong way. Turn around.';
-        if (S.wrongWarned !== S.arStep) { S.wrongWarned = S.arStep; buzz(200); if (S.voice) speak('Wrong way. Turn around.'); }
+        if (S.wrongWarned !== S.arStep) { S.wrongWarned = S.arStep; buzz(200); Rec.ev('wrong'); if (S.voice) speak('Wrong way. Turn around.'); }
       }
     } else if (off < 70) S.wrongSince = 0;
     else if (S.wrongSince && now - S.wrongSince > 1500) msg = 'Wrong way. Turn around.';
@@ -1739,7 +1890,12 @@ async function enableSensors() {
     const r = hf(hd); S.heading = r.heading; S.steadiness = r.steadiness;
     if (first && S.tab === 'ar') renderAR(); // switch the arrow and label to the live compass
     if (typeof e.webkitCompassAccuracy === 'number') S.compassAcc = e.webkitCompassAccuracy;
-    if (S.tab === 'ar') { const a = $('arrowSvg'), s = curStep(); if (a && isWalk(s)) a.style.transform = `perspective(500px) rotateX(48deg) rotate(${s.bearing + S.settings.north - S.heading}deg)`; checkHeading(); }
+    Rec.head(S.heading, S.steadiness);
+    const cs = curStep(), now = Date.now();
+    if (isWalk(cs) && S.leg && S.leg.i === S.arStep && now - S.leg.lastStep < 1500 && S.steadiness >= 0.7 && now - S.leg.lastOff > 300) {
+      S.leg.lastOff = now; S.leg.offs.push(C.angleDiff(S.heading, cs.bearing)); S.leg.st.push(S.steadiness); // raw: compass minus map bearing
+    }
+    if (S.tab === 'ar') { const a = $('arrowSvg'); if (a && isWalk(cs)) a.style.transform = `perspective(500px) rotateX(48deg) rotate(${targetBearing(cs) - S.heading}deg)`; checkHeading(); }
   };
   window.addEventListener('deviceorientationabsolute', onOrient, true);
   window.addEventListener('deviceorientation', onOrient, true);
@@ -1747,6 +1903,7 @@ async function enableSensors() {
   window.addEventListener('devicemotion', (e) => {
     const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
     if (!S.motion) { S.motion = true; updateLive(); }
+    if (Rec.on) { Rec.acc(Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)); if (Rec.d && Rec.d.interval == null) Rec.d.interval = e.interval; }
     if (det(a.x, a.y, a.z, e.timeStamp || performance.now())) onStep();
   }, true);
   S.sensorsOn = true;
@@ -1767,6 +1924,7 @@ $('arStart').addEventListener('click', async () => {
   if (!S.cam) await toggleCam();
   await sensors;
   $('arStart').textContent = 'Guide on'; $('arStart').disabled = true;
+  if (FB_ON && !shareAsked()) $('shareAsk').classList.remove('hidden');
   renderAR();
 });
 
@@ -2358,7 +2516,7 @@ else if (qs.get('cart')) { S.cart = qs.get('cart').split(',').map(Number).filter
 else if (qs.get('book') && bookById(+qs.get('book'))) selectBook(+qs.get('book'));
 else if (qs.get('call')) { const L = C.lookup(qs.get('call'), D); if (L.ok) { S.sel = { kind: 'call', call: qs.get('call').toUpperCase(), block: L.block }; computeRoute(); setTab('nav'); } else renderAll(); }
 else renderAll();
-setSync('Local');
+setSync('Local'); renderShare(); loadConfig();
 if (!STAFF) { document.querySelector('#nav [data-tab="lib"]').classList.add('hidden'); $('syncChip').classList.add('hidden'); }
 // ---------------- Installable app (PWA) ----------------
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) navigator.serviceWorker.register('sw.js').catch(() => {});
