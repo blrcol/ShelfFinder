@@ -1,6 +1,6 @@
 # Runs on every push to main (and on pull requests).
 # 1. Rebuilds index.html from src/ and fails if the committed copy is out of date.
-# 2. Runs the three test suites (core logic, catalog proxy, whole app with a fake catalog).
+# 2. Runs the test suites (core logic, catalog proxy, whole app with a fake catalog, field-test report tool).
 # 3. Builds the Docker image, runs it and checks the site it serves.
 name: Tests
 
@@ -41,6 +41,9 @@ jobs:
 
       - name: App + live catalog tests
         run: node tests/app-live.test.js
+
+      - name: Field-test report tool
+        run: python3 tests/field_report_test.py
 
   container:
     runs-on: ubuntu-latest

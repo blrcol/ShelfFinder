@@ -99,6 +99,12 @@
             }
           }
         },
+        "voice": {
+          ".validate": "newData.isString() && newData.val().matches(/^[ab]f_[a-z]{2,12}$/)"
+        },
+        "fieldTest": {
+          ".validate": "newData.isBoolean()"
+        },
         "$other": {
           ".validate": false
         }
@@ -112,6 +118,24 @@
       "staff": {
         "$walk": {
           ".write": "auth != null && root.child('staff').child(auth.uid).val() === true && !data.exists()"
+        }
+      },
+      "test": {
+        "$walk": {
+          ".validate": "$walk.matches(/^w[0-9a-z]{8,20}$/)",
+          "meta": {
+            ".write": "!data.exists() && newData.exists() && root.child('shelffinder').child('config').child('fieldTest').val() === true",
+            ".validate": "newData.hasChildren(['at', 'dev', 'route']) && newData.child('at').val() === now && newData.child('dev').isString() && newData.child('dev').val().matches(/^[a-z0-9]{8}$/)"
+          },
+          "chunks": {
+            "$part": {
+              ".write": "!data.exists() && newData.exists() && root.child('shelffinder').child('config').child('fieldTest').val() === true && root.child('walks').child('test').child($walk).child('meta').exists()",
+              ".validate": "$part.matches(/^[0-9]{4}$/) && newData.hasChildren(['t'])"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
         }
       },
       "legs": {

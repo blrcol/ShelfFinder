@@ -35,6 +35,16 @@ Go to Librarian → Map editor, pick a floor, then use these modes:
 
 The editor warns you if any point can't be reached. When you're done, tap **Download library-data.js**, replace `src/library-data.js` with it, and run `python3 build.py`.
 
+## Field test: learning from real walks
+
+1. **Turn it on:** Librarian tab → Shared database (signed in) → Field test → tick **Field test on**.
+2. **Testers walk:** they open https://blrcol.github.io/ShelfFinder/?test=1 once on their phone, pick a book or place, and tap **Start guide** on the AR tab. Every walk uploads a full anonymous log while they walk: steps, compass readings, motion samples, taps, warnings and the route. No camera images, GPS or names. `?test=0` leaves test mode.
+3. **Collect:** Librarian → **Download walk logs** saves `shelffinder-walks-<date>.json`.
+4. **Analyse:** `python3 tools/field_report.py shelffinder-walks-<date>.json` lists the stretches with false "Wrong way" alerts, "Compass unsure" spots, and where the guide moved on too early or too late, plus how far people really walk on each stretch, the compass north offset per floor, and step-counting checks (`--detector up,down,minGap` recounts steps from the raw motion with other settings).
+5. **Fix and repeat:** apply north and distance fixes with **Check walk data**, change map points in the map editor, or tune the code; push, and walk again.
+
+Turn the field test off when testing ends: the database refuses walk logs while it is off. Tell the library this collects anonymous usage data.
+
 ## Shared database and librarian sign-in
 
 Librarians sign in (Librarian tab → Shared database) so their changes save for everyone: shelf spots from scans, check-ins, "missing", fixing "Not here" reports and catalog imports. Students never sign in; their phones read the librarians' notes for a book when they open it, and anyone can add a "Not here" report. The database rules in `firebase/database.rules.json` enforce this, so it doesn't depend on the website. Setup, step by step: [firebase/SETUP.md](firebase/SETUP.md).

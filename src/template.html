@@ -423,6 +423,26 @@ tr:hover td{background:#eef6fd}
   .site-footer{margin:14px 10px 16px}.site-footer .wrap{padding:12px 14px}
 }
 @media(max-width:380px){nav button{padding:0 4px;font-size:13px}}
+/* ---- phones and tablets: finger-sized controls (44px), and 16px inputs so iPhones don't zoom on tap ---- */
+@media (pointer:coarse),(max-width:600px){
+  .btn,.hbtn{min-height:44px;padding:6px 16px;font-size:15px}
+  .btn.sm{min-height:38px;padding:4px 12px;font-size:14px}
+  .btn.ghost{min-height:40px}
+  .panel>.ph:first-child .btn{min-height:0}
+  nav button{height:40px}
+  input,select,textarea{font-size:16px}
+  input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]),select{min-height:44px}
+  .searchbox input[type=search]{height:44px}
+  input[type=checkbox],input[type=radio]{width:22px;height:22px}
+  .check{min-height:40px}
+  .tries>a,.tries>button{padding-block:9px}
+  .rchip{padding:7px 10px;margin:0 4px 6px 0}
+  .showmenu summary{min-height:40px}
+  .tile span{font-size:13px}
+  .hud.bottom .btn{min-height:54px;min-width:42%;font-size:17px}
+  .ftab{min-height:40px;padding-inline:12px}
+  .toast{bottom:auto;top:calc(56px + env(safe-area-inset-top));font-size:15px} /* below the tab bar, clear of Back / Next */
+}
 /* ---- accessibility ---- */
 .vh{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 label.btn:focus-within,[tabindex]:focus-visible{outline:2px solid #3d7bad;outline-offset:2px}
@@ -641,6 +661,11 @@ h2[tabindex="-1"]:focus,main:focus{outline:none}
       <div class="row"><button class="btn" type="button" id="shareYes">Yes, share</button><button class="btn sec" type="button" id="shareNo">No thanks</button></div>
     </div>
     <label class="check small hidden" id="shareRow" style="margin-top:10px"><input type="checkbox" id="shareWalks"> Share anonymous walk data to improve directions</label>
+    <div id="fieldBox" class="sharebox hidden" role="status">
+      <b>Field test mode</b>
+      <span>Each walk you take with the guide on is logged anonymously to improve the directions: steps, compass readings, motion, your taps and the route. No camera images, GPS or names. <a href="?test=0">Leave field test mode</a></span>
+      <span class="small" id="fieldState"></span>
+    </div>
   </div>
   <div class="stagewrap">
     <div class="stage sim" id="arStage">
@@ -756,6 +781,15 @@ h2[tabindex="-1"]:focus,main:focus{outline:none}
         <p class="muted small" style="margin-top:0">Walks that students share anonymously, and walks you record on the AR Guide tab, show where the arrow or distances are off. Nothing changes until you apply a fix, and each fix applies to everyone.</p>
         <button class="btn sec" type="button" id="tuneCheck">Check walk data</button>
         <div id="tuneOut" aria-live="polite"></div>
+        <h3>Field test</h3>
+        <p class="muted small" style="margin-top:0">Testers open <code>/?test=1</code> once. While the field test is on, each AR walk on their phone uploads a full anonymous log: steps, compass readings, motion samples, taps, warnings and the route. No camera images, GPS or names. Turn it off when testing ends; the database refuses uploads while it is off.</p>
+        <label class="check small"><input type="checkbox" id="fieldOn"> Field test on</label>
+        <div class="row" style="margin-top:8px"><button class="btn sec" type="button" id="fieldCount">Count walks</button><button class="btn sec" type="button" id="fieldGet"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg>Download walk logs</button></div>
+        <p class="small" id="fieldOut" aria-live="polite"></p>
+        <h3>Guide voice</h3>
+        <p class="muted small" style="margin-top:0">The walking guide speaks with Kokoro, a free voice that runs on each phone (it downloads about 90 MB once, over Wi-Fi). Phones that can’t run it use their own voice. The voice you pick here is used on every phone.</p>
+        <div class="row"><select id="ttsVoice" aria-label="Guide voice"></select><button class="btn sec" type="button" id="ttsTry">Hear it</button><button class="btn sec" type="button" id="ttsSave">Use for everyone</button></div>
+        <p class="small" id="ttsOut" aria-live="polite"></p>
       </div>
       <h3>Catalog data</h3>
       <div class="row">
@@ -876,6 +910,72 @@ const useBook = (b) => !b.demo || SHOW_DEMO || !S.settings.liveUrl;
 // Students don't see the Librarian tab; staff open the site with ?staff=1. (A convenience, not security:
 // librarian changes are only saved through the shared database.)
 const STAFF = new URLSearchParams(location.search).get('staff') === '1';
+// Field test: a phone opened once with ?test=1 logs every AR walk in full, anonymously, until ?test=0.
+// It only uploads while a librarian has the field test turned on (/shelffinder/config/fieldTest).
+const FIELD = (() => {
+  const v = new URLSearchParams(location.search).get('test');
+  try { if (v === '1') localStorage.setItem('shelffinder.test', '1'); else if (v === '0') localStorage.removeItem('shelffinder.test'); return localStorage.getItem('shelffinder.test') === '1'; }
+  catch (e) { return v === '1'; }
+})();
+// Field test (?test=1): the same log as Record walk, for every tester and without signing in. It is
+// sent in parts while walking (every 20 s, after each stretch, and when the page is hidden), so a walk
+// that is cut short still arrives. Paths: /walks/test/<walk id>/meta, then /chunks/0000, 0001, ...
+// The database accepts them only while a librarian has the field test on. Read with Librarian →
+// Download walk logs, or `firebase database:get /walks/test`, then `python3 tools/field_report.py`.
+const devId = () => {
+  try { let d = localStorage.getItem('shelffinder.testdev'); if (!/^[a-z0-9]{8}$/.test(d || '')) { d = Math.random().toString(36).slice(2, 10).padEnd(8, '0'); localStorage.setItem('shelffinder.testdev', d); } return d; }
+  catch (e) { return 'unknown0'; }
+};
+const browserName = () => { const u = navigator.userAgent || ''; return /CriOS|Chrome/.test(u) && !/Edg|OPR|SamsungBrowser/.test(u) ? 'Chrome' : /SamsungBrowser/.test(u) ? 'Samsung' : /FxiOS|Firefox/.test(u) ? 'Firefox' : /Edg/.test(u) ? 'Edge' : /Safari/.test(u) ? 'Safari' : 'other'; };
+const routeSummary = () => S.steps.map((s) => ({ type: s.type, dist: s.dist || 0, bearing: s.bearing != null ? Math.round(s.bearing) : null, floor: s.floor, leg: isWalk(s) ? legKey(s) : null }));
+const Field = {
+  on: false, id: null, t0: 0, seq: 0, buf: null, timer: null, last: 0, sent: 0, failed: 0, q: Promise.resolve(),
+  ms() { return Math.round(performance.now() - this.t0); },
+  fresh() { return { events: [], headings: [], accel: [], legs: [], a0: null }; },
+  start() {
+    if (!FIELD || this.on) return;
+    if (!FB_ON || !S.route || !S.steps.length) { renderField(); return; }
+    if (!S.cfg.fieldTest) { renderField(); return; }
+    this.on = true; this.t0 = performance.now(); this.seq = 0; this.sent = 0; this.failed = 0; this.last = Date.now(); this.buf = this.fresh();
+    this.id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    this.put('meta', { at: { '.sv': 'timestamp' }, dev: devId(), device: /iPhone|iPad/.test(navigator.userAgent) ? 'iOS' : /Android/.test(navigator.userAgent) ? 'Android' : 'other', browser: browserName(),
+      stepM: Math.round(STEP_M * 1000) / 1000, north: S.settings.north, mode: S.mode, start: S.start || null, cam: !!S.cam, voice: S.voice ? voiceName() : null, route: routeSummary() });
+    this.ev('start');
+    this.timer = setInterval(() => { if (Date.now() - this.last > 300000) this.stop('idle'); else this.flush(); }, 20000);
+    renderField();
+  },
+  ev(k, extra) { if (!this.on) return; this.last = Date.now(); this.buf.events.push(Object.assign({ t: this.ms(), k, i: S.arStep }, extra || {})); },
+  head(h, st) { if (!this.on) return; const t = this.ms(), H = this.buf.headings, L = H[H.length - 1]; if (!L || t - L[0] >= 250) H.push([t, Math.round(h), Math.round(st * 100) / 100]); },
+  acc(m) { if (!this.on) return; const b = this.buf; if (b.a0 == null) { b.a0 = this.ms(); b.dt = S.motionDt || null; } if (b.accel.length < 4000) b.accel.push(Math.round(m * 100) / 100); },
+  leg(row) { if (!this.on) return; this.buf.legs.push(row); this.flush(); },
+  flush(end) {
+    if (!this.on) return;
+    const b = this.buf; this.buf = this.fresh();
+    if (!end && !b.events.length && !b.headings.length && !b.accel.length && !b.legs.length) return;
+    const body = Object.assign({ t: this.ms() }, b); if (b.a0 == null) { delete body.a0; delete body.dt; } if (end) body.end = end;
+    this.put('chunks/' + String(this.seq++).padStart(4, '0'), body, !!end);
+  },
+  stop(why) { if (!this.on) return; this.ev('end', { why }); this.flush(why); this.on = false; clearInterval(this.timer); this.timer = null; renderField(); },
+  // In order, so the walk's meta lands before its parts; `now` skips the queue when the page is closing.
+  put(path, body, now) {
+    const send = () => fetch(`${FB_URL}/walks/test/${this.id}/${path}.json`, { method: 'PUT', body: JSON.stringify(body), keepalive: true })
+      .then((r) => { if (r && r.ok) this.sent++; else this.failed++; renderField(); }).catch(() => { this.failed++; renderField(); });
+    if (now && document.visibilityState === 'hidden') send(); else this.q = this.q.then(send);
+  }
+};
+document.addEventListener('visibilitychange', () => { if (Field.on) { Field.ev(document.visibilityState === 'hidden' ? 'hidden' : 'visible'); if (document.visibilityState === 'hidden') Field.flush(); } });
+window.addEventListener('pagehide', () => Field.stop('closed'));
+function renderField() {
+  const box = $('fieldBox'); if (!box) return;
+  box.classList.toggle('hidden', !FIELD);
+  if (FIELD) {
+    $('fieldState').textContent = !FB_ON ? 'The shared database isn’t set up, so nothing is sent.'
+      : Field.on ? `Logging this walk · ${Field.sent} part${Field.sent === 1 ? '' : 's'} sent${Field.failed ? ` · ${Field.failed} failed (check your connection)` : ''}`
+      : !S.cfg.fieldTest ? 'The field test isn’t running right now, so walks aren’t logged.'
+      : Field.sent ? `Last walk sent (${Field.sent} part${Field.sent === 1 ? '' : 's'}). Tap Start guide on a new route to log another.` : 'Tap Start guide to start logging a walk.';
+  }
+  const on = $('fieldOn'); if (on) on.checked = !!S.cfg.fieldTest;
+}
 $('libName').textContent = D.library;
 
 const FLOOR = (f) => D.floors[f];
@@ -1019,15 +1119,17 @@ const Sync = {
 };
 function setSync(t) { $('syncChip').textContent = t; renderStaff(t); }
 // Shared corrections (north offset, per-stretch arrow angle and distance), approved by a librarian.
-S.cfg = { north: null, legs: {} };
+S.cfg = { north: null, legs: {}, fieldTest: false, voice: null };
 function applyConfig(c) {
   c = c && typeof c === 'object' ? c : {};
-  S.cfg = { north: Number.isFinite(+c.north) ? +c.north : null, legs: c.legs && typeof c.legs === 'object' ? c.legs : {} };
+  S.cfg = { north: Number.isFinite(+c.north) ? +c.north : null, legs: c.legs && typeof c.legs === 'object' ? c.legs : {}, fieldTest: c.fieldTest === true,
+    voice: typeof c.voice === 'string' && /^[ab]f_[a-z]{2,12}$/.test(c.voice) ? c.voice : null };
   if (S.cfg.north != null) S.settings.north = S.cfg.north;
+  if ($('ttsVoice')) $('ttsVoice').value = ttsVoice();
 }
 async function loadConfig() {
   if (!FB_ON) return;
-  try { const r = await fetch(`${FB_URL}/shelffinder/config.json`); if (r.ok) { applyConfig(await r.json()); if (S.tab === 'ar') renderAR(); } } catch (e) {}
+  try { const r = await fetch(`${FB_URL}/shelffinder/config.json`); if (r.ok) { applyConfig(await r.json()); renderField(); if (S.tab === 'ar') renderAR(); } } catch (e) {}
 }
 async function setConfig(path, value) {
   const t = await Staff.token(); if (!t) return false;
@@ -1067,6 +1169,50 @@ $('tuneOut').addEventListener('click', async (e) => {
   else if (f.dataset.fix === 'north') ok = await setConfig('north', +f.dataset.v);
   else ok = await setConfig(`legs/${f.dataset.leg}/${f.dataset.fix}`, +f.dataset.v);
   if (ok) { toast('Fix applied for everyone.'); checkWalks(); }
+});
+// Guide voice (staff): hear any Kokoro voice on this device; save one for every phone.
+$('ttsTry').addEventListener('click', async () => {
+  const t = 'Hey, I’m your ShelfFinder guide. Follow the arrow and I’ll get you to your book.';
+  unlockVoice(); stopVoice();
+  const my = TTS.seq, was = S.cfg.voice, t0 = Date.now();
+  if (!neural()) { $('ttsOut').textContent = 'This browser can’t run the natural voice (or Data Saver is on).'; return; }
+  $('ttsOut').textContent = TTS.ready ? 'Making the line…' : 'Loading the voice. The first time downloads about 90 MB, so it can take a minute…';
+  S.cfg.voice = $('ttsVoice').value;
+  const p = ttsFetch(t, true);
+  S.cfg.voice = was;
+  try { const src = await p; playVoice(src, t, my); $('ttsOut').textContent = `Playing ${$('ttsVoice').selectedOptions[0].textContent} (${((Date.now() - t0) / 1000).toFixed(1)} s).`; }
+  catch (e) { $('ttsOut').textContent = 'The natural voice isn’t working here: ' + e.message; }
+});
+$('ttsSave').addEventListener('click', async () => {
+  const v = $('ttsVoice').value;
+  if (await setConfig('voice', v === KOKORO.voice ? null : v)) $('ttsOut').textContent = 'Saved. Every phone uses this voice from its next walk.';
+});
+// Field test controls (staff): turn uploads on or off, count the walks, download them all as one file.
+$('fieldOn').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  if (await setConfig('fieldTest', on ? true : null)) toast(on ? 'Field test on. Phones opened with ?test=1 now log their walks.' : 'Field test off. Walk logs are no longer accepted.');
+  renderField();
+});
+async function fieldWalks(shallow) {
+  const t = await Staff.token(); if (!t) { $('fieldOut').textContent = 'Sign in again first.'; return null; }
+  const r = await fetch(`${FB_URL}/walks/test.json?${shallow ? 'shallow=true&' : ''}auth=${encodeURIComponent(t)}`).catch(() => null);
+  if (!r || !r.ok) { $('fieldOut').textContent = 'Couldn’t load the walk logs.'; return null; }
+  return (await r.json()) || {};
+}
+$('fieldCount').addEventListener('click', async () => {
+  $('fieldOut').textContent = 'Counting…';
+  const w = await fieldWalks(true); if (!w) return;
+  const n = Object.keys(w).length;
+  $('fieldOut').textContent = `${n} walk${n === 1 ? '' : 's'} logged so far.`;
+});
+$('fieldGet').addEventListener('click', async () => {
+  $('fieldOut').textContent = 'Downloading…';
+  const w = await fieldWalks(false); if (!w) return;
+  const n = Object.keys(w).length, d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(w)], { type: 'application/json' }));
+  a.download = `shelffinder-walks-${day}.json`; document.body.appendChild(a); a.click(); a.remove();
+  $('fieldOut').textContent = `Downloaded ${n} walk${n === 1 ? '' : 's'}. Analyse them with tools/field_report.py.`;
 });
 function renderStaff(t) {
   const st = $('fbStatus'); if (!st) return;
@@ -1142,7 +1288,7 @@ function catalogLink(b) {
 function reportNotHere(id) {
   const b = bookById(id); if (!b) return;
   if (Sync.reported.has(syncKey(b))) { toast('Thanks, this one is already reported.'); return; }
-  Sync.reported.add(syncKey(b));
+  Sync.reported.add(syncKey(b)); Rec.ev('notHere');
   b.reports = b.reports || []; b.reports.push({ at: new Date().toISOString(), open: true });
   addLog(`Patron reported “${b.title}” not at ${locLine(b)}`); Sync.report(b);
   toast('Thanks — a librarian will check. Also look on nearby shelves and the return cart at the Circulation Desk.');
@@ -1530,6 +1676,7 @@ function computeRoute(keepStep) {
   S.arStep = Math.min(keep, Math.max(0, S.steps.length - 1));
   if (!keepStep) { S.walked = 0; S.cued = null; S.leg = null; }
   if (S.route && !keepStep) S.mapFloor = G[S.start].floor;
+  if (Field.on) { if (S.route) Field.ev('route', { route: routeSummary(), start: S.start || null }); else Field.stop('noRoute'); }
   renderAll();
 }
 function computeSingle() {
@@ -1668,12 +1815,168 @@ function drawMap(svg, floor, o) {
 
 // ---------------- AR GUIDE ----------------
 const ARROW = `<svg viewBox="0 0 100 100" class="arrow3d" id="arrowSvg" aria-hidden="true"><defs><linearGradient id="ag" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe27a"/><stop offset="1" stop-color="#f0a020"/></linearGradient></defs><path d="M50 6 L88 52 L64 52 L64 94 L36 94 L36 52 L12 52 Z" fill="url(#ag)" stroke="#fff" stroke-width="3" stroke-linejoin="round"/></svg>`;
+// Spoken lines sound like a confident friend, not a robot; what's on screen stays the same.
+// Choices depend on the words, not chance, so a route always sounds the same and its lines can be cached.
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const pickBy = (a, k) => a[Math.abs(k) % a.length];
 function stepSpeech(s) {
-  if (s.type === 'walk') return `${s.text}. About ${s.dist} metres.`;
-  if (s.type === 'floor') return `${s.text}.`;
-  return `${s.text}. ${s.sub || ''}`;
+  if (s.type === 'walk') return `${pickBy(['Alright', 'Okay', 'Cool'], s.text.length)}, ${lowerFirst(s.text)}. About ${Math.max(1, Math.round(effDist(s)))} metres.`;
+  if (s.type === 'floor') return `${s.text}. Scan the landing code when you get there, or just tap Next.`;
+  if (s.type === 'arrive' || s.type === 'stop') return `${pickBy(['You made it', 'And you’re here', 'This is the spot'], s.text.length)}. ${s.text}. ${s.sub || ''}`.trim();
+  return `${s.text}. ${s.sub || ''}`.trim();
 }
-function speak(t) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.rate = 1; speechSynthesis.speak(u); } catch (e) {} }
+const LINES = {
+  wrong: ['Nope, wrong way. Turn around.', 'Uh-uh, other way. Turn around.', 'Wrong way. Turn around for me.'],
+  trip: ['That’s everything. Trip done.', 'Got them all. Nice work.'],
+  arrived: ['You made it. Check the call-number signs.', 'You’re here. Look for the call number on the spine.']
+};
+const SAY = {
+  wrong: () => pick(LINES.wrong),
+  cue: (m, next, k) => `${pickBy(['Heads up', 'Coming up', 'Get ready'], k)}: in ${m} metres, ${lowerFirst(next)}.`,
+  arrived: () => pick(S.mode === 'trip' ? LINES.trip : LINES.arrived)
+};
+// Voice: a natural-sounding female voice where the phone has one (premium and neural voices first),
+// never one of the male system voices if anything else is installed.
+const VOICE_PREFS = [/\bAva\b.*(Premium|Enhanced)/i, /\bZoe\b.*(Premium|Enhanced)/i, /Samantha.*(Premium|Enhanced)/i, /Allison.*(Premium|Enhanced)/i, /Aria.*Natural/i, /Jenny.*Natural/i, /Michelle.*Natural/i, /Emma.*Natural/i,
+  /\bAva\b/i, /Samantha/i, /Allison/i, /\bZoe\b/i, /Susan/i, /Nicky/i, /Google US English/i, /en-us-x-(sfg|tpc|iol|tpf)/i, /\bAria\b/i, /\bJenny\b/i, /Victoria/i, /Karen/i, /Moira/i, /Tessa/i, /Serena/i, /Zira/i, /female/i];
+const MALE_VOICE = /\bmale\b|Daniel|Fred|Alex\b|Aaron|Arthur|Rishi|Gordon|Tom\b|Guy\b|David|Mark\b|Ralph|Albert|Bruce|Junior|Reed|Rocko|Eddy|Grandpa|en-us-x-(iom|tpd)/i;
+let VOICE = null;
+function pickVoice() {
+  try {
+    const vs = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
+    VOICE = null;
+    for (const re of VOICE_PREFS) { const v = vs.find((x) => re.test(x.name) || re.test(x.voiceURI || '')); if (v) { VOICE = v; break; } }
+    if (!VOICE) VOICE = vs.find((v) => !MALE_VOICE.test(v.name) && /en-US/i.test(v.lang)) || vs.find((v) => !MALE_VOICE.test(v.name)) || null;
+  } catch (e) { VOICE = null; }
+  return VOICE;
+}
+if (typeof speechSynthesis !== 'undefined') { pickVoice(); try { speechSynthesis.addEventListener('voiceschanged', pickVoice); } catch (e) {} }
+const voiceName = () => { if (neural()) return 'kokoro:' + ttsVoice(); const v = VOICE || pickVoice(); return v ? v.name : 'default'; };
+// Natural voice, free: Kokoro, an open text-to-speech model (Apache 2.0), runs on the phone itself in a
+// background worker. No account, key or server. The model (about 90 MB) downloads once from Hugging Face
+// and the browser keeps it. Skipped on cellular or Data Saver. Every line of the route is made as soon as
+// the guide starts; the phone's own voice fills in for a line that isn't ready within 2.5 s, while the
+// model is still loading, or if it can't run. A librarian picks the voice (config `voice`).
+const KOKORO = { lib: 'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js', model: 'onnx-community/Kokoro-82M-v1.0-ONNX', voice: 'af_heart' };
+const KOKORO_VOICES = [['af_heart', 'Heart (default)'], ['af_bella', 'Bella'], ['af_nicole', 'Nicole'], ['af_aoede', 'Aoede'], ['af_kore', 'Kore'], ['af_sarah', 'Sarah'], ['bf_emma', 'Emma (British)'], ['bf_isabella', 'Isabella (British)']];
+$('ttsVoice').innerHTML = KOKORO_VOICES.map(([v, n]) => `<option value="${v}">${esc(n)}</option>`).join('');
+const TTS = { on: true, ready: false, worker: null, audio: null, cache: new Map(), wait: new Map(), queue: [], busy: null, n: 0, seq: 0, t0: 0 };
+const ttsVoice = () => S.cfg.voice || KOKORO.voice;
+function neural() {
+  if (!TTS.on || typeof Worker === 'undefined' || typeof Audio === 'undefined' || typeof WebAssembly === 'undefined' || typeof Blob === 'undefined') return false;
+  const c = navigator.connection;
+  return !(c && (c.saveData || c.type === 'cellular'));
+}
+function ttsFailAll(why) {
+  TTS.on = false;
+  const jobs = (TTS.busy ? [TTS.busy] : []).concat(TTS.queue);
+  TTS.busy = null; TTS.queue = []; TTS.wait.clear();
+  jobs.forEach((j) => j.no(new Error(why)));
+}
+function ttsWorker() {
+  if (TTS.worker || !neural()) return TTS.worker;
+  const code = `import { KokoroTTS } from '${KOKORO.lib}';
+let tts = null;
+const load = KokoroTTS.from_pretrained('${KOKORO.model}', { dtype: 'q8', device: 'wasm' })
+  .then((t) => { tts = t; postMessage({ ready: true }); }, (e) => { postMessage({ fatal: String((e && e.message) || e) }); });
+onmessage = async (e) => {
+  const { id, text, voice } = e.data;
+  try { await load; if (!tts) throw new Error('model not loaded'); const a = await tts.generate(text, { voice }); postMessage({ id, blob: a.toBlob() }); }
+  catch (err) { postMessage({ id, error: String((err && err.message) || err) }); }
+};`;
+  try { TTS.worker = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })), { type: 'module' }); }
+  catch (e) { TTS.on = false; return null; }
+  TTS.t0 = Date.now();
+  TTS.worker.onmessage = (e) => {
+    const m = e.data || {};
+    if (m.ready) { TTS.ready = true; Field.ev('voiceReady', { ms: Date.now() - TTS.t0 }); return; }
+    if (m.fatal) { Field.ev('voiceFail', { why: m.fatal.slice(0, 120) }); ttsFailAll(m.fatal); return; }
+    const job = TTS.busy;
+    if (!job || job.id !== m.id) return;
+    TTS.busy = null; TTS.wait.delete(job.key);
+    if (m.blob) { const u = URL.createObjectURL(m.blob); TTS.cache.set(job.key, u); job.ok(u); }
+    else job.no(new Error(m.error || 'no audio'));
+    ttsPump();
+  };
+  TTS.worker.onerror = (e) => { Field.ev('voiceFail', { why: String((e && e.message) || 'worker').slice(0, 120) }); ttsFailAll('The natural voice can’t run on this phone.'); };
+  return TTS.worker;
+}
+function ttsPump() {
+  if (TTS.busy || !TTS.queue.length || !TTS.worker) return;
+  TTS.busy = TTS.queue.shift();
+  TTS.worker.postMessage({ id: TTS.busy.id, text: TTS.busy.text, voice: TTS.busy.voice });
+}
+// Audio for one line (a promise of an object URL). urgent = the line to say now: it goes first.
+function ttsFetch(t, urgent) {
+  const voice = ttsVoice(), key = voice + '|' + t;
+  if (TTS.cache.has(key)) return Promise.resolve(TTS.cache.get(key));
+  if (TTS.wait.has(key)) {
+    const j = TTS.wait.get(key), i = TTS.queue.indexOf(j);
+    if (urgent && i > 0) { TTS.queue.splice(i, 1); TTS.queue.unshift(j); }
+    return j.p;
+  }
+  if (!ttsWorker()) return Promise.reject(new Error('The natural voice is off.'));
+  const j = { id: ++TTS.n, key, text: t, voice };
+  j.p = new Promise((ok, no) => { j.ok = ok; j.no = no; });
+  TTS.wait.set(key, j);
+  if (urgent) TTS.queue.unshift(j); else TTS.queue.push(j);
+  ttsPump();
+  return j.p;
+}
+// Inside a tap: lets this page play sound later without another tap (iPhones require it).
+function unlockVoice() {
+  try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) {}
+  if (typeof Audio === 'undefined') return;
+  if (!TTS.audio) TTS.audio = new Audio();
+  try {
+    const n = 400, b = new Uint8Array(44 + n), v = new DataView(b.buffer), w = (o, s) => { for (let i = 0; i < s.length; i++) b[o + i] = s.charCodeAt(i); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); w(36, 'data'); v.setUint32(40, n, true); b.fill(128, 44);
+    let s = ''; b.forEach((x) => { s += String.fromCharCode(x); });
+    TTS.audio.src = 'data:audio/wav;base64,' + btoa(s);
+    const p = TTS.audio.play(); if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+  ttsWorker(); // start loading the model now, while the person gets going
+}
+function stopVoice() {
+  TTS.seq++;
+  try { speechSynthesis.cancel(); } catch (e) {}
+  if (TTS.audio) { try { TTS.audio.pause(); } catch (e) {} }
+}
+function speakDevice(t) {
+  try {
+    const u = new SpeechSynthesisUtterance(t), v = VOICE || pickVoice();
+    if (v) { u.voice = v; u.lang = v.lang; }
+    u.rate = 1.03; u.pitch = 1.08;
+    speechSynthesis.speak(u);
+  } catch (e) {}
+}
+function playVoice(src, t, my) {
+  if (!TTS.audio) TTS.audio = new Audio();
+  try {
+    TTS.audio.src = src;
+    const p = TTS.audio.play();
+    if (p && p.catch) p.catch(() => { if (my === TTS.seq) speakDevice(t); });
+  } catch (e) { speakDevice(t); }
+}
+function speak(t) {
+  stopVoice();
+  const my = TTS.seq, key = ttsVoice() + '|' + t;
+  if (TTS.cache.has(key)) { playVoice(TTS.cache.get(key), t, my); return; }
+  if (!neural() || !TTS.ready) { speakDevice(t); if (neural()) ttsFetch(t).catch(() => {}); return; }
+  let done = false;
+  const late = setTimeout(() => { if (!done && my === TTS.seq) { done = true; Field.ev('voiceSlow'); speakDevice(t); } }, 2500);
+  ttsFetch(t, true).then((src) => { if (done || my !== TTS.seq) return; done = true; clearTimeout(late); playVoice(src, t, my); },
+    () => { if (done || my !== TTS.seq) return; done = true; clearTimeout(late); speakDevice(t); });
+}
+// Queue every line this route can say, so they play without a wait.
+function primeVoice() {
+  if (!neural() || !S.steps || !S.steps.length) return;
+  const lines = [];
+  S.steps.forEach((s, i) => { lines.push(stepSpeech(s)); const nx = S.steps[i + 1]; if (nx && isWalk(s)) lines.push(SAY.cue(5, nx.text, i)); });
+  lines.push(...LINES.wrong, ...(S.mode === 'trip' ? LINES.trip : LINES.arrived));
+  [...new Set(lines)].forEach((t) => { ttsFetch(t).catch(() => {}); });
+}
 function renderAR() {
   const title = S.mode === 'trip' ? `Cart trip · ${S.cart.length} books` : (destination() ? destination().title : '');
   $('arTitle').textContent = title || 'AR guide';
@@ -1715,6 +2018,7 @@ function renderAR() {
   $('arNote').textContent = S.cam ? '' : 'Tip: on your phone, tap Start guide. The camera, compass and step counting need the live https site so the browser allows them.';
   const key = S.arStep + '|' + s.text;
   if (S.voice && S.tab === 'ar' && S.spoken !== key) { S.spoken = key; speak(stepSpeech(s)); }
+  if (S.voice && S.primed !== S.steps) { S.primed = S.steps; primeVoice(); }
   updateLive(); checkHeading();
 }
 $('guide').addEventListener('click', (e) => {
@@ -1725,17 +2029,20 @@ $('arPrev').addEventListener('click', () => goStep(S.arStep - 1));
 $('arNext').addEventListener('click', () => {
   if (S.arStep < S.steps.length - 1) { goStep(S.arStep + 1); return; }
   toast(S.mode === 'trip' ? 'Trip complete — enjoy your books!' : 'You’ve arrived — check the call-number signs.');
+  Rec.ev('done');
   if (Rec.on) Rec.stop();
-  if (S.voice) speak('You have arrived.');
+  Field.stop('arrived');
+  if (S.voice) speak(SAY.arrived());
 });
 $('arScan').addEventListener('click', () => openScanner('Scan the nearest marker', 'any', (m) => {
   if (m.kind === 'range') { S.facingRange = m.range; S.shelfFace = m.face; setTab('shelf'); return; }
   Rec.ev('scan', { at: m.id }); S.start = m.id; computeRoute(); toast('Re-routed from ' + m.name);
 }));
 $('voiceBtn').addEventListener('click', () => {
-  if (!('speechSynthesis' in window)) { toast('Voice not supported in this browser'); return; }
-  S.voice = !S.voice; S.spoken = null; $('voiceBtn').innerHTML = `${ic(S.voice ? 'volon' : 'vol')}${S.voice ? 'Voice on' : 'Voice'}`; $('voiceBtn').classList.toggle('on', S.voice);
-  if (!S.voice) speechSynthesis.cancel(); renderAR();
+  if (!('speechSynthesis' in window) && !neural()) { toast('Voice not supported in this browser'); return; }
+  S.voice = !S.voice; S.spoken = null; S.primed = null; $('voiceBtn').innerHTML = `${ic(S.voice ? 'volon' : 'vol')}${S.voice ? 'Voice on' : 'Voice'}`; $('voiceBtn').classList.toggle('on', S.voice);
+  if (S.voice) unlockVoice(); else stopVoice();
+  renderAR();
 });
 
 // ---- Walking guide: steps, countdown, turn cues, wrong-way and compass warnings ----
@@ -1783,7 +2090,7 @@ function endLeg(how) {
 const Walks = {
   send(row) { if (FB_ON) fetch(`${FB_URL}/walks/legs.json`, { method: 'POST', body: JSON.stringify(Object.assign({}, row, { at: { '.sv': 'timestamp' } })) }).catch(() => {}); }
 };
-const shareOn = () => { try { return localStorage.getItem('shelffinder.share') === 'yes'; } catch (e) { return false; } };
+const shareOn = () => { if (FIELD) return true; try { return localStorage.getItem('shelffinder.share') === 'yes'; } catch (e) { return false; } };
 const shareAsked = () => { try { return localStorage.getItem('shelffinder.share') != null; } catch (e) { return true; } };
 function setShare(v) { try { localStorage.setItem('shelffinder.share', v ? 'yes' : 'no'); } catch (e) {} renderShare(); }
 function renderShare() {
@@ -1806,10 +2113,11 @@ const Rec = {
       route: S.steps.map((s) => ({ type: s.type, dist: s.dist || 0, bearing: s.bearing != null ? Math.round(s.bearing) : null, floor: s.floor, leg: isWalk(s) ? legKey(s) : null })) };
     this.ev('start');
   },
-  ev(k, extra) { if (this.on) this.d.events.push(Object.assign({ t: Math.round(performance.now() - this.d.t0), k, i: S.arStep }, extra || {})); },
-  head(h, st) { if (!this.on) return; const t = Math.round(performance.now() - this.d.t0), L = this.d.headings[this.d.headings.length - 1]; if (!L || t - L[0] >= 250) this.d.headings.push([t, Math.round(h), Math.round(st * 100) / 100]); },
-  acc(m) { if (this.on && this.d.accel.length < 30000) this.d.accel.push(Math.round(m * 100) / 100); },
-  leg(row) { if (this.on) this.d.legs.push(row); },
+  // Every call also feeds the field-test log (Field, below), which is on only in ?test=1 mode.
+  ev(k, extra) { Field.ev(k, extra); if (this.on) this.d.events.push(Object.assign({ t: Math.round(performance.now() - this.d.t0), k, i: S.arStep }, extra || {})); },
+  head(h, st) { Field.head(h, st); if (!this.on) return; const t = Math.round(performance.now() - this.d.t0), L = this.d.headings[this.d.headings.length - 1]; if (!L || t - L[0] >= 250) this.d.headings.push([t, Math.round(h), Math.round(st * 100) / 100]); },
+  acc(m) { Field.acc(m); if (this.on && this.d.accel.length < 30000) this.d.accel.push(Math.round(m * 100) / 100); },
+  leg(row) { Field.leg(row); if (this.on) this.d.legs.push(row); },
   async stop() {
     if (!this.on) return; this.on = false; renderRec();
     const d = this.d; this.d = null; d.ms = Math.round(performance.now() - d.t0); delete d.t0;
@@ -1846,8 +2154,8 @@ function onStep() {
   S.walked += STEP_M; updateLive();
   const left = effDist(s) - S.walked, next = S.steps[S.arStep + 1];
   if (next && left <= 5 && left > 0 && S.cued !== S.arStep) {
-    S.cued = S.arStep; buzz(40);
-    if (S.voice) speak(`In ${Math.max(1, Math.round(left))} metres, ${lowerFirst(next.text)}.`);
+    S.cued = S.arStep; buzz(40); Rec.ev('cue', { left: Math.round(left * 10) / 10 });
+    if (S.voice) speak(SAY.cue(Math.max(1, Math.round(left)), next.text, S.arStep));
   }
   if (S.walked >= effDist(s) * 0.9) goStep(S.arStep + 1, true);
 }
@@ -1862,11 +2170,13 @@ function checkHeading() {
       S.wrongSince = S.wrongSince || now;
       if (now - S.wrongSince > 1500) {
         msg = 'Wrong way. Turn around.';
-        if (S.wrongWarned !== S.arStep) { S.wrongWarned = S.arStep; buzz(200); Rec.ev('wrong'); if (S.voice) speak('Wrong way. Turn around.'); }
+        if (S.wrongWarned !== S.arStep) { S.wrongWarned = S.arStep; buzz(200); Rec.ev('wrong'); if (S.voice) speak(SAY.wrong()); }
       }
     } else if (off < 70) S.wrongSince = 0;
     else if (S.wrongSince && now - S.wrongSince > 1500) msg = 'Wrong way. Turn around.';
   }
+  const unsure = msg.charAt(0) === 'C';
+  if (unsure !== !!S.unsureOn) { S.unsureOn = unsure; Rec.ev(unsure ? 'unsure' : 'unsureEnd', unsure ? { acc: S.compassAcc != null ? Math.round(S.compassAcc) : null, st: Math.round((S.steadiness || 0) * 100) / 100 } : undefined); }
   w.hidden = !msg; if (w.textContent !== msg) w.textContent = msg;
 }
 // Compass and motion together: iPhones ask once ("Motion & Orientation"), and the request must
@@ -1903,7 +2213,7 @@ async function enableSensors() {
   window.addEventListener('devicemotion', (e) => {
     const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
     if (!S.motion) { S.motion = true; updateLive(); }
-    if (Rec.on) { Rec.acc(Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)); if (Rec.d && Rec.d.interval == null) Rec.d.interval = e.interval; }
+    if (Rec.on || Field.on) { S.motionDt = e.interval; Rec.acc(Math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)); if (Rec.d && Rec.d.interval == null) Rec.d.interval = e.interval; }
     if (det(a.x, a.y, a.z, e.timeStamp || performance.now())) onStep();
   }, true);
   S.sensorsOn = true;
@@ -1916,16 +2226,19 @@ async function enableSensors() {
 }
 // One tap: voice (unlocked inside the tap, as iPhones require), motion + compass, then camera.
 $('arStart').addEventListener('click', async () => {
-  if (!S.voice && 'speechSynthesis' in window) {
-    try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) {}
+  if (!S.voice && ('speechSynthesis' in window || neural())) {
+    unlockVoice();
     S.voice = true; S.spoken = null; $('voiceBtn').innerHTML = `${ic('volon')}Voice on`; $('voiceBtn').classList.add('on');
   }
   const sensors = enableSensors();
   if (!S.cam) await toggleCam();
   await sensors;
   $('arStart').textContent = 'Guide on'; $('arStart').disabled = true;
-  if (FB_ON && !shareAsked()) $('shareAsk').classList.remove('hidden');
+  if (FB_ON && !FIELD && !shareAsked()) $('shareAsk').classList.remove('hidden');
   renderAR();
+  Field.start();
+  // On a phone the guide sits below the buttons: bring it fully into view for the walk.
+  if (window.innerWidth < 820) { try { $('arStage').scrollIntoView({ block: 'end', behavior: 'smooth' }); } catch (e) {} }
 });
 
 // Camera (shared)
@@ -2003,7 +2316,7 @@ async function startFloorAR() {
   session.addEventListener('end', stop);
   $('xrExit').onclick = () => session.end();
 }
-$('xrBtn').addEventListener('click', () => startFloorAR().catch((e) => toast('Floor AR failed: ' + e.message)));
+$('xrBtn').addEventListener('click', () => { Rec.ev('xr'); startFloorAR().catch((e) => { Rec.ev('xrFail', { msg: String(e && e.message || '').slice(0, 120) }); toast('Floor AR failed: ' + e.message); }); });
 
 // ---------------- SHELF ----------------
 function hashColor(id) { const c = ['#7b2d26', '#2f5d50', '#3b4a7a', '#8a5a1f', '#5b3a6e', '#2d6a7b', '#6b6b2a', '#9c4a3a', '#35553a', '#4a3b2a']; return c[id % c.length]; }
@@ -2482,7 +2795,9 @@ function setTab(t) {
   S.tab = t;
   document.querySelectorAll('#nav button').forEach((b) => { b.classList.toggle('active', b.dataset.tab === t); if (b.dataset.tab === t) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   ['find', 'cart', 'nav', 'ar', 'shelf', 'lib'].forEach((x) => $('tab-' + x).classList.toggle('hidden', x !== t));
-  if (t !== 'ar' && window.speechSynthesis) speechSynthesis.cancel();
+  if (t !== 'ar') stopVoice();
+  if (Field.on) Field.ev('tab', { tab: t });
+  else if (t === 'ar' && S.sensorsOn) Field.start(); // guide already on: log the next walk too
   renderAll(); window.scrollTo(0, 0);
 }
 // The ShelfFinder title takes you back to the Find page with an empty search (your cart is kept).
@@ -2516,7 +2831,7 @@ else if (qs.get('cart')) { S.cart = qs.get('cart').split(',').map(Number).filter
 else if (qs.get('book') && bookById(+qs.get('book'))) selectBook(+qs.get('book'));
 else if (qs.get('call')) { const L = C.lookup(qs.get('call'), D); if (L.ok) { S.sel = { kind: 'call', call: qs.get('call').toUpperCase(), block: L.block }; computeRoute(); setTab('nav'); } else renderAll(); }
 else renderAll();
-setSync('Local'); renderShare(); loadConfig();
+setSync('Local'); renderShare(); renderField(); loadConfig();
 if (!STAFF) { document.querySelector('#nav [data-tab="lib"]').classList.add('hidden'); $('syncChip').classList.add('hidden'); }
 // ---------------- Installable app (PWA) ----------------
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) navigator.serviceWorker.register('sw.js').catch(() => {});
